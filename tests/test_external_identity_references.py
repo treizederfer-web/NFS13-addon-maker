@@ -12,10 +12,10 @@ from research.index_external_identity_references import (
 )
 
 
-def make_bndl(entries):
-    data = bytearray(0x70 + len(entries) * 0x48)
+def make_bndl(entries, *, entry_offset=0x70):
+    data = bytearray(entry_offset + len(entries) * 0x48)
     data[:4] = b"bnd2"
-    struct.pack_into("<HHIII", data, 4, 5, 1, len(data), len(entries), 0x70)
+    struct.pack_into("<HHIII", data, 4, 5, 1, len(data), len(entries), entry_offset)
     struct.pack_into("<4I", data, 0x14, 0, 0, 0, 0)
     struct.pack_into("<IQ", data, 0x24, 0, 0)
     for index, (resource_id, type_id, stream) in enumerate(entries):
@@ -56,6 +56,24 @@ class CrossBundleResourceTableTests(unittest.TestCase):
             {item["stream"] for item in matches[low]},
             {1, 3},
         )
+
+
+    def test_accepts_minimum_valid_bnd2_header_with_table_at_0x30(self):
+        low = 0x00005678
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "SHORT_HEADER.BNDL"
+            path.write_bytes(make_bndl(
+                [(0x0100000000005678, 0x81, 1)],
+                entry_offset=0x30,
+            ))
+            matches, count, endian = _read_bundle_resource_table(
+                path, "SHORT_HEADER.BNDL", {low}
+            )
+
+        self.assertEqual(count, 1)
+        self.assertEqual(endian, "<")
+        self.assertEqual(matches[low][0]["type_id"], "0x81")
+
 
     def test_rejects_truncated_resource_table(self):
         data = bytearray(make_bndl([(0x0100000000001234, 0x15, 0)]))
