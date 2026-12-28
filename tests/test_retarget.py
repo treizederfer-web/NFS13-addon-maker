@@ -130,7 +130,7 @@ def make_variant(
         Resource(
             resource_id=graphics_id, type_id=TYPE_GRAPHICS_SPEC, stream=0, flags=0, padding=0,
             import_offset=0, import_count=0,
-            uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[None, None, None, None],
+            uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
             chunks=[b"graphics-spec", b"", b"", b""], stored_chunks=[None, None, None, None],
         ),
     ])
@@ -202,7 +202,10 @@ class RetargetProfileTests(unittest.TestCase):
         for variant in ("HI", "LO"):
             counts = audit["counts_by_variant"][variant]
             self.assertEqual(counts["own_gcid_updates_without_resource_id_retarget"], 1)
-            self.assertEqual(counts["updates_on_resource_ids_outside_retarget_map"], 1)
+            self.assertEqual(
+                counts["updates_on_resource_ids_outside_retarget_map"],
+                1 if variant == "HI" else 2,
+            )
 
         entry = audit["own_gcid_updates_without_resource_id_retarget"][0]
         self.assertEqual(entry["resource_id"], f"0x{camera_id:016X}")
