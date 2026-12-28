@@ -650,11 +650,12 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 variant_blockers.append(
                     f"{variant}: writable handling fields overlap ({left[2]} and {right[2]})"
                 )
+        for start, end, label in handling_write_ranges:
             if any(
-                left[0] <= _offset_value(import_offset, "Genesys import") < left[1]
+                start <= _offset_value(import_offset, "Genesys import") < end
                 for import_offset in all_import_offsets
             ):
-                variant_blockers.append(f"{variant}: writable field {left[2]} overlaps a Genesys import entry")
+                variant_blockers.append(f"{variant}: writable field {label} overlaps a Genesys import entry")
         mass_ranges = sorted(
             (
                 _offset_value(body["mass_offset"], f"{variant} mass field"),
