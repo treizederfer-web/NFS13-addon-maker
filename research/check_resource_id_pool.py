@@ -117,7 +117,7 @@ def scan_resource_id_pool(
                 "namespace_prefix": f"0x{resource_id >> 32:08X}",
                 "low32": f"0x{resource_id & 0xFFFFFFFF:08X}",
                 "bundle": relative,
-                "type_id": f"0x{int(resource['type_id']):03X}",
+                "type_id": f"0x{int(resource['resource_type_id']):03X}",
                 "stream": int(resource["stream"]),
             })
 
