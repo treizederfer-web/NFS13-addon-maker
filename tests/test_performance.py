@@ -233,8 +233,17 @@ class PerformanceModelTests(unittest.TestCase):
         db = TypeDatabase([])
         db.schemas[nested_id] = nested
         pointer_field = FieldSchema(nested_id, 0, 0, 0x12345678, 4, 0x20, 1, 4, 0x01, 0)
-        with self.assertRaisesRegex(BundleError, "pointer field"):
+        with self.assertRaisesRegex(BundleError, "field flags"):
             _resolve_inline_xy(db, pointer_field, "TangentIn")
+
+        wrong_type_id = 0x0100000000009102
+        wrong_type = TypeSchema(wrong_type_id, 0x9102, "Vector2", 7, 0x18, 2, 0, [
+            FieldSchema(0x530A6D87, 0, 0, HASH_POINT_XY, 8, 0x0C, 1, 4, 0, 0),
+        ])
+        db.schemas[wrong_type_id] = wrong_type
+        wrong_type_field = FieldSchema(wrong_type_id, 0, 0, 0x12345678, 0x18, 0x20, 1, 4, 0, 0)
+        with self.assertRaisesRegex(BundleError, "not a Point2D schema"):
+            _resolve_inline_xy(db, wrong_type_field, "TangentOut")
 
         unresolved = FieldSchema(0xDEADBEEF, 0, 0, 0x12345678, 0x18, 0x20, 1, 4, 0, 0)
         with self.assertRaisesRegex(BundleError, "schema is missing"):
