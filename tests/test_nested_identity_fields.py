@@ -1,13 +1,19 @@
 import struct
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from nfs13_addon_maker.genesys import (
+    TYPE_OBJECT,
     UNIQUE_ID_TYPE,
     FieldSchema,
     TypeDatabase,
     TypeSchema,
 )
-from research.inspect_nested_identity_fields import _read_unique_id_values
+from research.inspect_nested_identity_fields import (
+    _build_bundle_reference_indexes,
+    _read_unique_id_values,
+)
 
 
 def make_schema(size: int = 0x40) -> TypeSchema:
@@ -37,6 +43,109 @@ def make_field(*, offset: int = 4, count: int = 3, flags: int = 0x09) -> FieldSc
         flags=flags,
         index=0,
     )
+
+
+class BundleReferenceIndexTests(unittest.TestCase):
+    def test_indexes_all_resource_types_by_low32(self):
+        object_resource = SimpleNamespace(
+            resource_id=0x0100000000012345,
+            type_id=TYPE_OBJECT,
+            stream=3,
+            chunks=[b"\\0" * 0x20],
+        )
+        hull_resource = SimpleNamespace(
+            resource_id=0x0100000000ABCDEF,
+            type_id=0x303,
+            stream=4,
+            chunks=[b""],
+        )
+        bundle = SimpleNamespace(
+            resources=[object_resource, hull_resource],
+            endian="<",
+        )
+        schema = SimpleNamespace(name="FixtureObject", size=0x20)
+        type_db = SimpleNamespace(all_fields=lambda _schema: [])
+
+        with patch(
+            "research.inspect_nested_identity_fields.object_schema",
+            return_value=schema,
+        ):
+            resource_ids, gamechanger_ids = _build_bundle_reference_indexes(
+                bundle, type_db
+            )
+
+        self.assertIn(0xABCDEF, resource_ids)
+        self.assertEqual(resource_ids[0xABCDEF][0]["type_id"], "0x303")
+        self.assertEqual(resource_ids[0xABCDEF][0]["resource_id"], "0x0100000000ABCDEF")
+        self.assertEqual(gamechanger_ids, {})
+
+    def test_indexes_root_gamechanger_id_separately_from_resource_id(self):
+        gcid = 0x00123456
+        data = bytearray(0x20)
+        struct.pack_into("<I", data, 0x0C, gcid)
+        object_resource = SimpleNamespace(
+            resource_id=0x0100000000009100,
+            type_id=TYPE_OBJECT,
+            stream=3,
+            chunks=[bytes(data)],
+        )
+        bundle = SimpleNamespace(resources=[object_resource], endian="<")
+        schema = SimpleNamespace(name="FixtureObject", size=0x20)
+        field = SimpleNamespace(
+            type_id=UNIQUE_ID_TYPE,
+            name_hash=0x655D3F5F,
+            storage_ops=(),
+            size=4,
+            offset=0x0C,
+            index=0,
+        )
+        type_db = SimpleNamespace(all_fields=lambda _schema: [field])
+
+        with patch(
+            "research.inspect_nested_identity_fields.object_schema",
+            return_value=schema,
+        ):
+            resource_ids, gamechanger_ids = _build_bundle_reference_indexes(
+                bundle, type_db
+            )
+
+        self.assertNotIn(gcid, resource_ids)
+        self.assertEqual(len(gamechanger_ids[gcid]), 1)
+        self.assertEqual(
+            gamechanger_ids[gcid][0]["resource_id"],
+            "0x0100000000009100",
+        )
+        self.assertEqual(gamechanger_ids[gcid][0]["field_offset"], "0xC")
+
+    def test_does_not_index_zero_gamechanger_ids(self):
+        data = bytearray(0x20)
+        object_resource = SimpleNamespace(
+            resource_id=0x0100000000009100,
+            type_id=TYPE_OBJECT,
+            stream=3,
+            chunks=[bytes(data)],
+        )
+        bundle = SimpleNamespace(resources=[object_resource], endian="<")
+        schema = SimpleNamespace(name="FixtureObject", size=0x20)
+        field = SimpleNamespace(
+            type_id=UNIQUE_ID_TYPE,
+            name_hash=0x655D3F5F,
+            storage_ops=(),
+            size=4,
+            offset=0x0C,
+            index=0,
+        )
+        type_db = SimpleNamespace(all_fields=lambda _schema: [field])
+
+        with patch(
+            "research.inspect_nested_identity_fields.object_schema",
+            return_value=schema,
+        ):
+            _resource_ids, gamechanger_ids = _build_bundle_reference_indexes(
+                bundle, type_db
+            )
+
+        self.assertEqual(gamechanger_ids, {})
 
 
 class NestedUniqueIdArrayTests(unittest.TestCase):
