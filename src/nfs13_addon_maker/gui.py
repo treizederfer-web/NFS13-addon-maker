@@ -442,14 +442,6 @@ def main() -> int:
                     "Pour prévisualiser les performances custom, complète toute la fiche technique. "
                     "Champs manquants : " + ", ".join(missing)
                 )
-            if mode == "convert":
-                raise ValueError(
-                    "Le writer de performances custom validé séparément (V4.0.3) n'est pas encore intégré "
-                    "au convertisseur générique. Ce writer utilise un profil donneur GT-R Egoist / U9X strict "
-                    "et ne peut pas être appliqué automatiquement à cette voiture. "
-                    "Utilise Inspecter le layout physique sur les BNDL HI/LO pour établir son propre profil. "
-                    "Aucun fichier n'a été écrit."
-                )
             for key, option in performance_fields:
                 args += [option, fields[key].get().strip()]
         if mode == "plan":
@@ -606,10 +598,10 @@ def main() -> int:
 
     result.insert("end", "Sélectionne les BNDL HI/LO du mod REPLACE, charge les marques depuis le dossier du jeu, puis saisis le nouvel ID et le modèle.\n")
     result.insert("end", "Donneur vide = ID du véhicule REPLACE détecté automatiquement.\n")
-    result.insert("end", "Fiche technique complète + Dry-run = aperçu de courbe Hermite ; aucun BNDL n'est modifié.\n")
-    result.insert("end", "Catégorie = addon.json ; transmission / vitesses / pneus = rapport preview uniquement ; aucune physique n'est écrite dans les BNDL.\n")
-    result.insert("end", "Inspecter le layout physique lit les tangentes, la boîte, l'aéro et les masses dans HI/LO.\n")
-    result.insert("end", "L'écriture des stats custom reste verrouillée tant que le layout inline n'est pas validé.\n")
+    result.insert("end", "Fiche technique complète + Dry-run = aperçu mathématique de la courbe Hermite et diagnostic de compatibilité physique.\n")
+    result.insert("end", "Générer l'ADDON = écrit les performances custom dans HI/LO seulement si l'inspecteur résout tous les champs requis dans les deux variantes.\n")
+    result.insert("end", "Les tangentes, masses, vitesses aéro et rapports finaux sont traités à partir des offsets Genesys détectés dans chaque BNDL.\n")
+    result.insert("end", "Catégorie = addon.json ; transmission / nombre de rapports / profil pneus restent en aperçu et ne remplacent pas la configuration du donneur.\n")
     result.insert("end", "Le 0–100 et les notes Rollout restent hérités du donneur jusqu'à calibration du modèle de jeu.\n")
     result.insert("end", "Installation automatique décochée par défaut : si activée, l'ADDON est généré directement dans le dossier mods choisi.\n")
     result.insert("end", "Mise à jour : coche la case de remplacement ; seul un dossier Addon Maker valide du même vehicleId peut être remplacé, après confirmation.\n")
