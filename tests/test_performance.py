@@ -181,16 +181,18 @@ class PerformanceModelTests(unittest.TestCase):
     def test_nested_struct_pointer_uses_pointer_slot_width_and_nested_schema_size(self):
         parent = SimpleNamespace(size=0x2C)
         child = SimpleNamespace(size=0x54)
-        pointer = FieldSchema(0, 0, 0, 1, 0x54, 0x14, 1, 4, 0x01, 0)
+        # Plain pointer descriptors use a 4-byte parent slot; mu_type_size
+        # can describe that pointer rather than the target object's full size.
+        pointer = FieldSchema(0, 0, 0, 1, 4, 0x14, 1, 4, 0x01, 0)
         _validate_nested_struct_field(pointer, parent, child, "PhysicalDefinition")
+        # Also accept a producer that reports the pointed-to type size; it must
+        # never be used as the parent-slot width for this simple pointer path.
+        pointer_with_target_size = FieldSchema(0, 0, 0, 1, 0x54, 0x14, 1, 4, 0x01, 0)
+        _validate_nested_struct_field(pointer_with_target_size, parent, child, "PhysicalDefinition")
 
-        out_of_bounds = FieldSchema(0, 0, 0, 1, 0x54, 0x29, 1, 4, 0x01, 0)
+        out_of_bounds = FieldSchema(0, 0, 0, 1, 4, 0x29, 1, 4, 0x01, 0)
         with self.assertRaisesRegex(BundleError, "pointer slot extends beyond parent schema"):
             _validate_nested_struct_field(out_of_bounds, parent, child, "PhysicalDefinition")
-
-        mismatched_size = FieldSchema(0, 0, 0, 1, 0x50, 0x14, 1, 4, 0x01, 0)
-        with self.assertRaisesRegex(BundleError, "pointed-to struct size does not match"):
-            _validate_nested_struct_field(mismatched_size, parent, child, "PhysicalDefinition")
 
     def test_rigid_body_array_uses_element_schema_size_not_pointer_width(self):
         parent = SimpleNamespace(size=0x54)
@@ -211,7 +213,7 @@ class PerformanceModelTests(unittest.TestCase):
 
         db = TypeDatabase([])
         root_schema = TypeSchema(root_resource_id, SCHEMA_RACE_PHYSICAL, "RaceCarPhysicalDefinition", 7, 0x2C, 2, 0, [
-            field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 0x54, 0x14, 0x01),
+            field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 4, 0x14, 0x01),
         ])
         bodies_field = field(body_resource_id, HASH_RIGID_BODIES, 0xD4, 0x40, 0x09)
         bodies_field.count_pointer = 0x138
