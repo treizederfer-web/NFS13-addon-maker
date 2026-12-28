@@ -275,3 +275,10 @@ $env:PYTHONPATH = (Join-Path $PWD "src")
 ~~~
 
 Repeat with source ID 435169 and the exact GT-R source HI/LO pair to compare a second layout. The tool opens the input bundles and writes only the JSON report; it does not rewrite either input BNDL. The paths must be the same source vehicle bundles used for the previous comparison, not an ADDON output or a donor substitution.
+
+
+## 15. Final CI verification for report v2
+
+The profile-versioning follow-up is included in code commit `18b2ab75aeedd2887c0971d47009261fa707c1c5`; the matching regression assertion is in `8352d3e02603839bf0c2de793e56377cc13e2b94`. GitHub Actions run **52290357368** completed successfully. The unittest job executed **116 tests**, and `test_graph_walk_follows_graphics_and_convex_hull_imports` passed.
+
+No package BNDL was opened or modified by this CI run. The real Supra/GT-R v2 inspection remains separate and must use the exact source HI/LO pairs that generated the v1 reports.
