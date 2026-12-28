@@ -170,13 +170,13 @@ class PerformanceModelTests(unittest.TestCase):
             field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 4, 0x14, 0x01),
         ])
         bodies_field = field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x09)
-        bodies_field.count_pointer = 0x11C
+        bodies_field.count_pointer = 0x138
         bodies_field.owner_resource_id = physical_resource_id
         bodies_field.table_entry_offset = 0x100
         main_field = field(float_type, HASH_MAIN_RIGID_BODY_INDEX, 4, 0x48)
         count_field = field(float_type, HASH_RIGID_BODIES_COUNT, 2, 0x4C)
         count_field.owner_resource_id = physical_resource_id
-        count_field.table_entry_offset = 0x11C
+        count_field.table_entry_offset = 0x138
         physical_schema = TypeSchema(
             physical_resource_id, 0x279E, "PhysicalDefinition", 7, 0x54, 2, 0,
             [bodies_field, main_field, count_field], 0x100,
