@@ -57,7 +57,7 @@ Source panel:
 - installed MW2012 game root
 - native donor vehicle selector populated from matching `VEH_*_HI.BNDL` / `VEH_*_LO.BNDL` pairs under `VEHICLES`
 - show source vehicle ID and file pair; enrich labels with manufacturer/model/category only after their VehicleList fields are decoded and verified
-- display donor support status, e.g. `Identity profile: supported`, `Physics profile: GT-R Egoist / U9X only`, or `Physics: inspect-only`
+- display donor support status, e.g. `Identity profile: supported` and `Physics layout: ready for dynamic writer` or `Physics layout: inspect-only` with the exact HI/LO blockers
 
 Workflow:
 1. Scan the native `VEHICLES` folder for HI files and pair each one with the exact matching LO file. Ignore incomplete pairs and report them rather than guessing.
