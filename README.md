@@ -1,6 +1,6 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a3 — custom-performance preview and read-only physics layout inspection**
+**Version 0.2.0a4 — vehicle category and drivetrain/tyre profile preview**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
@@ -21,6 +21,7 @@ This first release is intentionally conservative. It implements the *identity-re
 - Reopens each written BNDL and verifies resource rows, decompressed chunks and import tables.
 - Adds a single-source technical specification preview (power, torque, RPM, redline, mass, target speed) with a constrained three-knot Hermite torque-curve calculation.
 - Adds `inspect-performance`, a read-only schema-driven probe for torque-point raw bytes, gearbox final-drive values, aerodynamic speed scalars and rigid-body masses in both HI and LO.
+- Adds an ADDON category selector (inherit donor by default) and preview metadata for transmission, forward-gear count and tyre/grip profile. These selections are recorded in `addon.json` and conversion/dry-run reports as metadata only; they are not applied to the BNDL or consumed by the current NFS13Fix runtime.
 - The GUI adds **Inspecter le layout physique** and keeps custom performance input restricted to dry-run preview until the inline point layout is validated.
 
 Unknown resources, meshes, Renderables, Model keys, materials and texture keys are preserved. This release does **not** indiscriminately retarget every resource whose ID happens to be near the replaced vehicle ID.
@@ -28,7 +29,7 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 ## What it does not do yet
 
 - It does not yet serialize custom physics. A normal conversion preserves the source handling data while changing its vehicle identity.
-- The technical-specification screen currently calculates a **preview only**. It does not write the previewed torque curve, Hermite tangents, mass, gearbox, or aero values into the BNDLs.
+- The technical-specification screen currently calculates a **preview only**. It does not write the previewed torque curve, Hermite tangents, mass, gearbox, tyres, or aero values into the BNDLs. Category and drivetrain/gear/tyre selections are persisted as future-facing metadata marked `application: preview_only` and `bndlApplied: false`; they do not alter the actual donor physics.
 - `inspect-performance` reports the actual donor layout in HI/LO, including alternate raw interpretations for the inline tangent structures. These bytes still require review against the resource format before enabling writes.
 - Custom-performance values are deliberately refused by `convert` for now; use `plan` to preview them. Standard REPLACE → ADDON conversion without a custom-performance sheet remains available.
 - Manual `displayStats` injection has been removed from the manifest builder. Display HP, top speed, 0–100, and NFS13Fix Rollout ratings will only be generated after physics is serialized, reopened, decoded, and calibrated.
@@ -97,6 +98,8 @@ In the GUI, select the game root folder (the folder containing `VEHICLES` and `U
 Leave **Donneur NFS13Fix** empty unless you deliberately want a fallback donor different from the REPLACE source. Empty means the detected source vehicle ID is used automatically.
 
 The GUI no longer asks for display HP / top speed / 0–100 or Rollout ratings. In this build those values are not computed from physics, so separate manual entry could make the front-end disagree with the actual handling data.
+
+The ADDON identity section also offers `Hériter du donneur` (default), `Exotic`, `Sports`, `Muscle`, `Race`, `SUV` and `Everyday`. The performance preview offers RWD/AWD/FWD, 4–8 gears (default 6), and Série/Sport, Super-Sport or Hypercar/Track tyre profiles. These options are shown in the dry-run JSON and retained in `addon.json` as `vehicleClass` / `technicalProfile` metadata. `technicalProfile.application` is `preview_only`; no selected transmission, gear count or tyre profile is written into HI/LO BNDLs or applied by the current game runtime.
 
 The GUI calls the same CLI engine for both dry-run and conversion; it does not contain a separate retargeting implementation.
 
