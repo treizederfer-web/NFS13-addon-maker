@@ -319,6 +319,8 @@ The profile is based on the earlier V4 GT-R Egoist retarget (`435169` → `20000
 
 For these resources, the converter preserves the upper 32-bit resource namespace and shifts the validated low-word identity to the new vehicle ID. It rewrites imports that refer to these resources. It then uses GenesysType schemas to update inline `CgsCore.UniqueId` fields in the reachable object graph.
 
+The `conversion-report.json` also contains `gcid_resource_linkage_audit`. It distinguishes fields updated on resources that were included in the ResourceID map from fields updated on resources whose ResourceID stayed unchanged, and flags the subset whose old GameChangerID matched that resource's low32 key. These are diagnostics, not automatic failures: a GameChangerID can be a semantic vehicle identity while a ResourceID remains a stable content key. Review the field/schema evidence before extending this behavior to a new vehicle profile.
+
 The exact five-child and +23 rules are a *profile*, not universal Chameleon rules. If a replacement vehicle does not match them, the converter stops rather than guessing. The next development step is to expand the profile using additional known-good vehicles from the decompiled library.
 
 ## Research references
