@@ -1,10 +1,10 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a7 — reopen ADDON and update performance data**
+**Version 0.2.0a8 — Genesys value-type and array-indirection resolver**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
-This first release is intentionally conservative. It implements the *identity-retargeting profile* that was already used to make the GT-R Egoist donor bundles work as vehicle ID `2000000002`. It does not yet claim to be a universal converter for every vehicle format variation.
+This alpha release remains intentionally conservative. It improves the Genesys schema reader so pointer/array layouts are decoded explicitly, but the complete identity graph transformer is still profile-limited. It does not yet claim universal vehicle portability.
 
 ## What it does today
 
@@ -21,6 +21,7 @@ This first release is intentionally conservative. It implements the *identity-re
 - Reopens each written BNDL and verifies resource rows, decompressed chunks and import tables.
 - Adds a single-source technical specification (power, torque, RPM, redline, mass, target speed) and a three-knot Hermite curve generator.
 - Adds `inspect-performance`, a read-only Genesys schema walk that resolves the inline `Point2D.XY` child offsets for TangentIn/TangentOut separately in HI and LO, plus power-curve scalars, gearbox final drives, aerodynamic speed fields and each rigid-body mass offset.
+- Decodes the four ordered Genesys value-type slots (value/pointer/array/offset) and follows supported TorqueCurve array layouts: pointer → inline records or pointer → array → chunk-local record pointers. It validates the array's linked count property against the schema and rejects unsupported/external-import-backed point storage.
 - Adds a schema-driven writer with no vehicle ID, donor hash or per-car offset fingerprint. In the current REPLACE path it writes torque-curve data and scales the source vehicle's rigid-body mass distribution, detected aero speed values and gearbox final drives. This is a source-preserving prototype, not the no-donor FROM SCRATCH builder.
 - The converter reopens both generated BNDLs and re-inspects the physics. It verifies the curve points/tangents, scalar values, individual masses and total mass, aero speed fields and every gearbox final drive before publishing the ADDON folder.
 - Adds an ADDON category selector (inherit donor by default) and preview metadata for transmission, forward-gear count and tyre/grip profile. The category is stored in `addon.json`; transmission, gear count and tyre profile appear only in the dry-run/conversion report. None of these settings are applied to the BNDL or consumed by the current NFS13Fix runtime.
@@ -34,7 +35,7 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 
 ## What it does not do yet
 
-- The dynamic physics writer has no donor fingerprint and does not contain GT-R-specific offsets, but its current storage adapters do not yet support every Genesys representation. In particular, the Supra inspection has exposed an unresolved TorqueCurve pointer/array indirection; unknown or incomplete layouts remain inspection-only and are refused. Do not remove a guard until the actual pointer/import graph is decoded.
+- The dynamic physics writer has no donor fingerprint and does not contain GT-R-specific offsets. The reader now follows two TorqueCurve layouts and verifies the linked count field, but external import-backed point resources and other storage chains remain read-only until their ownership semantics are implemented. The Supra 122682 HI/LO pair has not yet been rerun with this resolver. Do not remove a guard until the actual pointer/import graph is decoded.
 - The writer uses the existing 3-knot Hermite model and, in REPLACE mode, preserves the source vehicle's point count and mass distribution while scaling detected aero speed values and gearbox final drives. These are explicit source-preserving approximations, not a fully calibrated drivetrain/aero simulation. FROM SCRATCH must generate these values from technical inputs and assets, not copy them from a donor car.
 - Transmission type, gear count, gear/shift thresholds, tyre grip, downforce, 0–100 and Rollout are not modified by the seven-field writer. The category alone is stored in `addon.json`; transmission, gear count and tyre/grip family remain preview-only.
 - The physical writer is donor-independent, but this does not yet make the entire BNDL converter universal: the current identity-retarget path still requires its validated VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec resource graph and child-resource relationships. Pairs outside that identity profile are rejected before writing.
@@ -47,7 +48,7 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 
 These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
 
-The target architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE graph conversion from FROM SCRATCH standalone graph construction, with no vehicle donor/reference in the latter mode. The current v0.2.0a7 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON only; the general identity graph transformer, no-donor BND2/Genesys builder and asset importer remain to be implemented.
+The target architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE graph conversion from FROM SCRATCH standalone graph construction, with no vehicle donor/reference in the latter mode. The current v0.2.0a8 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON only; the general identity graph transformer, no-donor BND2/Genesys builder and asset importer remain to be implemented.
 
 ## Custom-performance writer
 
