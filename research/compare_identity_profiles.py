@@ -16,6 +16,7 @@ NESTED_PROFILE = "pc-retail-nested-unique-id-inspection-v3"
 GRAPH_PROFILE = "pc-retail-typed-resource-graph-inspection-v1"
 LEGACY_NAMESPACE = 0x0100000000000000
 LEGACY_CHILD_DELTAS = range(4, 9)
+LEGACY_ID_MAP_DELTAS = {0, 4, 5, 6, 7, 8, 23}
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -104,6 +105,19 @@ def _summarize_nested_variant(
         item["maximum_source_delta"] = max(values) if values else None
 
     inside = [item for item in entries if 0 <= item["source_delta"] <= 0x100]
+    legacy_id_map_candidates = [
+        item for item in inside
+        if item["source_delta"] in LEGACY_ID_MAP_DELTAS
+    ]
+    inside_not_in_fixed_delta_set = [
+        item for item in inside
+        if item["source_delta"] not in LEGACY_ID_MAP_DELTAS
+    ]
+    delta_counts: dict[str, int] = {}
+    for item in inside:
+        delta = str(item["source_delta"])
+        delta_counts[delta] = delta_counts.get(delta, 0) + 1
+
     return {
         "object_resources_inspected": len(variant_data.get("objects", [])),
         "own_identity_entries": len(entries),
@@ -113,6 +127,13 @@ def _summarize_nested_variant(
         "legacy_window_coverage": (
             round(len(inside) / len(entries), 6) if entries else 0.0
         ),
+        "inside_window_at_legacy_resource_map_deltas": len(legacy_id_map_candidates),
+        "inside_window_outside_legacy_resource_map_deltas": len(inside_not_in_fixed_delta_set),
+        "legacy_resource_map_candidate_deltas": sorted(LEGACY_ID_MAP_DELTAS),
+        "inside_window_own_identity_delta_counts": {
+            key: delta_counts[key] for key in sorted(delta_counts, key=int)
+        },
+        "inside_window_own_identity_not_in_fixed_delta_set": inside_not_in_fixed_delta_set,
         "by_schema": dict(sorted(by_schema.items())),
         "own_identity_entries_detail": entries,
         "nested_summary": variant_data.get("summary", {}),
