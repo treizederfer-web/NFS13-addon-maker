@@ -503,6 +503,73 @@ def _nested_base(
     return base
 
 
+def _inline_float2_storage_size(
+    type_db: TypeDatabase,
+    parent_schema,
+    field,
+    label: str,
+) -> int:
+    """Validate either a direct float2 or an inline array of exactly two float32s."""
+    if field.storage_ops == ():
+        if field.size != 8:
+            raise BundleError(
+                f"{label}: direct float2 must occupy 8 bytes, got size={field.size:#x}"
+            )
+        total_size = 8
+    elif field.storage_ops == (VALUE_TYPE_ARRAY,):
+        if field.size != 4:
+            raise BundleError(
+                f"{label}: inline float array elements must be 4 bytes, got {field.size:#x}"
+            )
+        count_field = type_db.resolve_array_count_field(parent_schema, field)
+        if count_field.storage_ops or count_field.size not in (1, 2, 4):
+            raise BundleError(
+                f"{label}: array count field is not an inline 8/16/32-bit scalar"
+            )
+        if count_field.offset < 0 or count_field.offset + count_field.size > parent_schema.size:
+            raise BundleError(f"{label}: array count field extends beyond its parent schema")
+        total_size = 8
+    else:
+        raise BundleError(
+            f"{label}: expected inline float2 storage, found {field.storage_path} "
+            f"(raw flags {field.flags:#04x})"
+        )
+    if field.offset < 0 or field.offset + total_size > parent_schema.size:
+        raise BundleError(f"{label}: schema field extends beyond its parent value")
+    return total_size
+
+
+def _read_inline_float2_field(
+    type_db: TypeDatabase,
+    parent_schema,
+    data: bytes,
+    parent_base: int,
+    field,
+    endian: str,
+    label: str,
+) -> tuple[float, float]:
+    """Read the schema-declared XY pair without guessing array length or stride."""
+    total_size = _inline_float2_storage_size(type_db, parent_schema, field, label)
+    position = parent_base + field.offset
+    if field.storage_ops == (VALUE_TYPE_ARRAY,):
+        count_field = type_db.resolve_array_count_field(parent_schema, field)
+        count = _read_uint(
+            data,
+            parent_base + count_field.offset,
+            count_field.size,
+            endian,
+            label + " array count",
+        )
+        if count != 2:
+            raise BundleError(f"{label}: expected exactly two float32 elements, found {count}")
+    if position < 0 or position + total_size > len(data):
+        raise BundleError(f"{label}: float2 [{position:#x}, {position + total_size:#x}) extends beyond chunk 0")
+    values = struct.unpack_from(endian + "2f", data, position)
+    if not all(math.isfinite(value) for value in values):
+        raise BundleError(f"{label}: float2 contains a non-finite value")
+    return float(values[0]), float(values[1])
+
+
 def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
     """Resolve the XY pair inside an inline nested Genesys value by schema."""
     if not field.is_inline:
@@ -518,10 +585,7 @@ def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
             f"size {nested_schema.size:#x}"
         )
     xy_field = _schema_field(type_db, nested_schema, HASH_POINT_XY, label + ".XY")
-    if not xy_field.is_inline or xy_field.size != 8:
-        raise BundleError(f"{label}.XY: expected an inline float2 field, got size={xy_field.size:#x}, flags={xy_field.flags:#x}")
-    if xy_field.offset < 0 or xy_field.offset + 8 > nested_schema.size:
-        raise BundleError(f"{label}.XY: schema field extends beyond its nested value")
+    _inline_float2_storage_size(type_db, nested_schema, xy_field, label + ".XY")
     return nested_schema, xy_field
 
 
@@ -836,10 +900,12 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             )
         except BundleError as exc:
             tangent_resolution_errors.append(str(exc))
-        if not xy_field.is_inline or xy_field.size != 8:
-            tangent_resolution_errors.append(
-                f"Point2DWithTangents.XY: expected inline float2, got size={xy_field.size:#x}, flags={xy_field.flags:#x}"
+        try:
+            _inline_float2_storage_size(
+                type_db, point_schema, xy_field, "Point2DWithTangents.XY"
             )
+        except BundleError as exc:
+            tangent_resolution_errors.append(str(exc))
         point_records = []
         for index, base in enumerate(point_bases):
             if base < 0 or base + point_schema.size > len(data):
@@ -854,16 +920,39 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 raise BundleError(f"{variant}: TangentOut field extends beyond torque point {index}")
             tangent_in_xy_offset = ti + tangent_in_xy.offset if tangent_in_xy is not None else None
             tangent_out_xy_offset = to + tangent_out_xy.offset if tangent_out_xy is not None else None
+            parent_xy_pair = None
+            tangent_in_pair = None
+            tangent_out_pair = None
+            try:
+                parent_xy_pair = _read_inline_float2_field(
+                    type_db, point_schema, data, base, xy_field,
+                    bundle.endian, f"{variant}: torque point {index} XY",
+                )
+            except BundleError as exc:
+                tangent_resolution_errors.append(str(exc))
+            if tangent_in_nested is not None and tangent_in_xy is not None:
+                try:
+                    tangent_in_pair = _read_inline_float2_field(
+                        type_db, tangent_in_nested, data, ti, tangent_in_xy,
+                        bundle.endian, f"{variant}: torque point {index} TangentIn.XY",
+                    )
+                except BundleError as exc:
+                    tangent_resolution_errors.append(str(exc))
+            if tangent_out_nested is not None and tangent_out_xy is not None:
+                try:
+                    tangent_out_pair = _read_inline_float2_field(
+                        type_db, tangent_out_nested, data, to, tangent_out_xy,
+                        bundle.endian, f"{variant}: torque point {index} TangentOut.XY",
+                    )
+                except BundleError as exc:
+                    tangent_resolution_errors.append(str(exc))
             record = {
                 "index": index,
                 "base": f"0x{base:X}",
                 "array_entry_offset": f"0x{array_entry_offsets[index]:X}" if array_entry_offsets[index] >= 0 else None,
                 "stride": point_schema.size,
                 "parent_xy_offset": f"0x{base + xy_field.offset:X}",
-                "parent_xy_float2": (
-                    list(struct.unpack_from(bundle.endian + "2f", data, base + xy_field.offset))
-                    if xy_field.is_inline and xy_field.size == 8 else None
-                ),
+                "parent_xy_float2": list(parent_xy_pair) if parent_xy_pair is not None else None,
                 "tangent_in_field_offset": f"0x{ti:X}",
                 "tangent_in_raw": data[ti:ti + tangent_in_field.size].hex(),
                 "tangent_in_float2_at_0": (
@@ -875,10 +964,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                     if tangent_in_field.size >= 0x14 else None
                 ),
                 "tangent_in_xy_offset": f"0x{tangent_in_xy_offset:X}" if tangent_in_xy_offset is not None else None,
-                "tangent_in_xy_float2": (
-                    list(struct.unpack_from(bundle.endian + "2f", data, tangent_in_xy_offset))
-                    if tangent_in_xy_offset is not None else None
-                ),
+                "tangent_in_xy_float2": list(tangent_in_pair) if tangent_in_pair is not None else None,
                 "tangent_out_field_offset": f"0x{to:X}",
                 "tangent_out_raw": data[to:to + tangent_out_field.size].hex(),
                 "tangent_out_float2_at_0": (
@@ -890,10 +976,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                     if tangent_out_field.size >= 0x14 else None
                 ),
                 "tangent_out_xy_offset": f"0x{tangent_out_xy_offset:X}" if tangent_out_xy_offset is not None else None,
-                "tangent_out_xy_float2": (
-                    list(struct.unpack_from(bundle.endian + "2f", data, tangent_out_xy_offset))
-                    if tangent_out_xy_offset is not None else None
-                ),
+                "tangent_out_xy_float2": list(tangent_out_pair) if tangent_out_pair is not None else None,
             }
             point_records.append({
                 **record,
