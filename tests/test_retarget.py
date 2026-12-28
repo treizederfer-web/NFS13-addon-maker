@@ -2,7 +2,7 @@ import json
 import struct
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
@@ -188,6 +188,86 @@ class RetargetProfileTests(unittest.TestCase):
             self.assertEqual(manifest["vehicleId"], TARGET_ID)
             self.assertNotIn("manufacturerName", manifest)
             self.assertNotIn("displayStats", manifest)
+
+            stale_file = output / "user-added-extra.txt"
+            stale_file.write_text("stale", encoding="utf-8")
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                refused = cli_main([
+                    "convert",
+                    "--hi", str(hi_path),
+                    "--lo", str(lo_path),
+                    "--vehicle-id", str(TARGET_ID),
+                    "--manufacturer-id", "126418",
+                    "--model", "Should Not Replace",
+                    "--output", str(output),
+                ])
+            self.assertEqual(refused, 2)
+            self.assertIn("pass --overwrite", stderr.getvalue())
+            self.assertTrue(stale_file.is_file())
+
+            updated_args = [
+                "convert",
+                "--hi", str(hi_path),
+                "--lo", str(lo_path),
+                "--vehicle-id", str(TARGET_ID),
+                "--manufacturer-id", "126418",
+                "--model", "Skyline 2027 Updated",
+                "--year", "2027",
+                "--vehicle-class", "Sports",
+                "--transmission", "AWD",
+                "--gear-count", "7",
+                "--tire-profile", "hypercar_track",
+                "--output", str(output),
+                "--overwrite",
+            ]
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                replaced = cli_main(updated_args)
+            self.assertEqual(replaced, 0, stdout.getvalue())
+            self.assertFalse(stale_file.exists())
+            updated_manifest = json.loads((output / "addon.json").read_text(encoding="utf-8"))
+            updated_report = json.loads((output / "conversion-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(updated_manifest["model"], "Skyline 2027 Updated")
+            self.assertEqual(updated_manifest["vehicleClass"], "Sports")
+            self.assertEqual(updated_report["vehicle_configuration_preview"]["transmission"], "AWD")
+            self.assertEqual(updated_report["vehicle_configuration_preview"]["gearCount"], 7)
+            self.assertEqual(updated_report["vehicle_configuration_preview"]["tireProfile"], "hypercar_track")
+            self.assertTrue(updated_report["overwrite"]["requested"])
+            self.assertTrue(updated_report["overwrite"]["existing_output_replaced"])
+            self.assertEqual(
+                updated_report["outputs"]["HI"]["sha256"],
+                report["outputs"]["HI"]["sha256"],
+            )
+
+    def test_overwrite_refuses_unmanaged_destination(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            hi_path = root / "VEH_435169_HI.BNDL"
+            lo_path = root / "VEH_435169_LO.BNDL"
+            output = root / "UNRELATED_FOLDER"
+            hi.save(hi_path)
+            lo.save(lo_path)
+            output.mkdir()
+            marker = output / "do-not-delete.txt"
+            marker.write_text("keep", encoding="utf-8")
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                exit_code = cli_main([
+                    "convert",
+                    "--hi", str(hi_path),
+                    "--lo", str(lo_path),
+                    "--vehicle-id", str(TARGET_ID),
+                    "--manufacturer-id", "126418",
+                    "--model", "Skyline 2027",
+                    "--output", str(output),
+                    "--overwrite",
+                ])
+            self.assertEqual(exit_code, 2)
+            self.assertIn("Addon Maker folder containing addon.json", stderr.getvalue())
+            self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
 
     def test_rejects_overlapping_identity_windows(self):
         # The source interval is protected from accidental self-aliasing with the target.
