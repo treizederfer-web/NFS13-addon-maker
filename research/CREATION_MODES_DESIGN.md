@@ -225,3 +225,14 @@ Le diagnostic read-only Addon Maker traverse maintenant tous les imports BNDL do
 - Conception et premiers résultats réels : research/GENERIC_PACKAGE_CONTRACT_DESIGN.md.
 
 La phase générique d'ownership/classification demeure à construire. Les imports absents de la paire HI/LO doivent être résolus au niveau global du jeu avant d'être classés shared, unresolved mandatory ou missing. De même, les 7 différences de placement de streams et les 18 références graphiques variant-specific observées sur le GT-R v2 montrent que REPLACE doit transformer HI et LO séparément, sans supposer que le graphe logique est identique.
+
+
+## 2026-12-28 — Noms des types BNDL dans le diagnostic ResourceGraph
+
+Le module `src/nfs13_addon_maker/resource_types.py` fournit des noms de référence aux types BNDL connus, et l'inspecteur v3 annote les nodes/edges avec ces labels. La liste provient de BNDLExplorer `bndlx/restypes.py` (revision `9e2ed011d9497adc417c203798304d2c0fa34e5b`), qui précise que les noms proviennent de debug data du prototype PS3. Ils sont donc des étiquettes de recherche, pas une preuve de layout payload PC.
+
+- Module: `resource_types.py` commit `c3c750ccf19bdb439f5b6d737e266162c4ac07df`.
+- Inspector: commit `a52e7d9478b1a8609e3f4f581a910ab4acad82cd`.
+- Tests: commit `568a635721608445e90ee2371d28dcbc08f3549d`, CI #52295091433 success, 123 tests.
+
+Les labels Model (0x051), PolygonSoupList (0x060), AnimationList (0x0B0), Skeleton (0x0B2) et Animation (0x0B3) améliorent l'analyse du graphe, mais n'autorisent aucune décision d'ownership ou de rewrite. Les types non connus gardent un fallback hex stable.
