@@ -26,6 +26,7 @@ from nfs13_addon_maker.genesys import (
     scalar_unique_id_fields,
 )
 from nfs13_addon_maker.retarget import detect_source_vehicle_id
+from nfs13_addon_maker.resource_types import resource_type_name
 
 try:
     from .inspect_identity_graph import _find_roots, _gcid_fields, _schema_info
@@ -61,6 +62,7 @@ def _root_resources(
             "label": label,
             "resource_id": f"0x{resource.resource_id:016X}",
             "type_id": f"0x{resource.type_id:03X}",
+            "type_name": resource_type_name(resource.type_id),
             "stream": resource.stream,
         }
         for label, resource in roots
@@ -82,6 +84,7 @@ def _node_info(
     return {
         "resource_id": f"0x{resource.resource_id:016X}",
         "type_id": f"0x{resource.type_id:03X}",
+        "type_name": resource_type_name(resource.type_id),
         "stream": resource.stream,
         "chunk0_size": len(resource.chunks[0]) if resource.chunks else 0,
         "import_count": resource.import_count,
@@ -171,6 +174,9 @@ def _inspect_variant(
                     "other_variant_types": sorted(
                         f"0x{item.type_id:03X}" for item in other_matches
                     ),
+                    "other_variant_type_names": sorted(
+                        resource_type_name(item.type_id) for item in other_matches
+                    ),
                 })
 
             edge = {
@@ -183,12 +189,14 @@ def _inspect_variant(
                 "edge_kind": _edge_kind(matched_types, len(local_matches)),
                 "local_resource_count": len(local_matches),
                 "target_type_ids": sorted(f"0x{value:03X}" for value in matched_types),
+                "target_type_names": sorted(resource_type_name(value) for value in matched_types),
                 "target_streams": sorted({target.stream for target in local_matches}),
                 "ambiguous_target_type": len(matched_types) > 1,
                 "other_variant_resource_count": len(other_matches),
                 "targets": [
                     {
                         "type_id": f"0x{target.type_id:03X}",
+                        "type_name": resource_type_name(target.type_id),
                         "stream": target.stream,
                         "import_count": target.import_count,
                         "chunk0_size": len(target.chunks[0]) if target.chunks else 0,
