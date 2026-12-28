@@ -212,3 +212,16 @@ La conception détaillée et l'inventaire runtime sont dans :
 - §contexte/HANDOFF_NFS13_PROJECTS.md§ (handoff maître).
 
 **Statut :** architecture acceptée ; documents mis à jour ; aucune fonctionnalité runtime donorless ni retargeter universel n'est encore déclarée terminée.
+
+
+## 2026-12-28 — ResourceGraph v3 : portée réelle du premier walker générique
+
+Le diagnostic read-only Addon Maker traverse maintenant tous les imports BNDL dont la cible est présente localement, quel que soit le type de ressource ; GenesysType (0x014) est gardé à part comme métadonnée de schéma. Ce jalon couvre la fermeture des imports resource-table, pas encore les relations internes pointer/array résolues dans chaque payload de GenesysObject, et il ne prend aucune décision d'ownership.
+
+- Profile v3 : pc-retail-typed-resource-graph-inspection-v3.
+- Code commit bce10bf38bbabca4c58ca1b994c92cbe641f2a53.
+- Tests commit ba629da721450e3303ecaca0635e4e3dc515fbf1.
+- CI #52293887252 : success, 120 tests.
+- Conception et premiers résultats réels : research/GENERIC_PACKAGE_CONTRACT_DESIGN.md.
+
+La phase générique d'ownership/classification demeure à construire. Les imports absents de la paire HI/LO doivent être résolus au niveau global du jeu avant d'être classés shared, unresolved mandatory ou missing. De même, les 7 différences de placement de streams et les 18 références graphiques variant-specific observées sur le GT-R v2 montrent que REPLACE doit transformer HI et LO séparément, sans supposer que le graphe logique est identique.
