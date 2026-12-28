@@ -17,7 +17,7 @@ MAGIC = b"bnd2"
 VERSION = 5
 PLATFORM_PC = 1
 ENTRY_SIZE = 0x48
-HEADER_SIZE = 0x70
+HEADER_MIN = 0x30
 MAX_RESOURCES = 100_000
 
 
@@ -78,8 +78,8 @@ def _read_bundle_resource_table(
     """Read only the BND2 header and resource table; no resource chunks are read."""
     file_size = path.stat().st_size
     with path.open("rb") as handle:
-        header = handle.read(HEADER_SIZE)
-        if len(header) < HEADER_SIZE or header[:4] != MAGIC:
+        header = handle.read(HEADER_MIN)
+        if len(header) < HEADER_MIN or header[:4] != MAGIC:
             raise ValueError("missing or truncated BND2 header")
 
         candidates: list[tuple[str, int, int]] = []
@@ -98,7 +98,7 @@ def _read_bundle_resource_table(
         )
         if resource_count > MAX_RESOURCES:
             raise ValueError(f"resource count {resource_count} exceeds safety limit")
-        if entry_offset < HEADER_SIZE:
+        if entry_offset < HEADER_MIN:
             raise ValueError(f"resource table offset {entry_offset:#x} is invalid")
         table_size = resource_count * ENTRY_SIZE
         table_end = entry_offset + table_size
