@@ -122,6 +122,36 @@ typed graph and refuses a scan with bundle/resource errors. It compares full
 import edges; they do not prove exclusive ownership or authorize a production
 retarget. No BNDL is modified.
 
+## Read-only candidate ResourceID pool collision scan
+
+Before reserving a contiguous low32 identity range for a future generic ADDON,
+use `research/check_resource_id_pool.py`. It reads only BND2 headers and
+resource tables and checks the requested low32 range in every namespace prefix
+found in the supplied typed HI/LO graph. It includes all BNDLs under the chosen
+root, including installed mods.
+
+Example for an initial conservative 55-ID window beginning at ADDON vehicle ID
+`2000000100`:
+
+```powershell
+$env:PYTHONPATH = "src"
+python .\research\check_resource_id_pool.py `
+  --bndl-root "D:\\EA\\Need for Speed(TM) Most Wanted" `
+  --resource-graph-report .\supra-resource-graph-report.json `
+  --start-id 2000000100 `
+  --count 55 `
+  --output .\supra-candidate-resource-id-pool-v1.json
+```
+
+The 55 slots are a conservative inventory window based on 50 distinct own
+GameChangerID values plus five ConvexHull nodes in the current Supra graph.
+This is only a collision scan, not an allocation recommendation: the global
+incoming-import classifier must first establish which resources should actually
+receive new IDs. A clear scan proves only that no exact full ResourceID collision
+was found in the BNDLs successfully scanned under that root; it does not prove
+that the game's ID allocator accepts the range or that the IDs are semantically
+safe to assign.
+
 ## Custom-performance writer
 
 The GUI accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and target top speed. **Analyser / Dry-run** computes a mathematical curve preview and a read-only compatibility report. **2. Générer l'ADDON** runs the schema-driven writer only when both HI and LO are write-ready; otherwise it stops without publishing an ADDON. The low-RPM torque assumption remains explicit and the generated curve is not claimed to be an OEM engine map.
