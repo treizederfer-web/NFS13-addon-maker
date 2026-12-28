@@ -191,8 +191,8 @@ def main() -> int:
         performance_box,
         text=(
             "Laisse les 7 champs moteur/châssis numériques vides pour conserver la physique du REPLACE. "
-            "Les sélections Catégorie, Transmission, Vitesses et Pneus sont enregistrées dans addon.json / "
-            "le rapport comme profil déclaratif, mais restent en preview : aucun BNDL ni paramètre physique "
+            "La catégorie est enregistrée dans addon.json ; Transmission, Vitesses et Pneus apparaissent "
+            "uniquement dans le rapport preview. Aucun BNDL ni paramètre physique "
             "n'est modifié. La courbe Hermite demeure elle aussi un aperçu mathématique."
         ),
         wraplength=900,
@@ -576,7 +576,7 @@ def main() -> int:
     result.insert("end", "Sélectionne les BNDL HI/LO du mod REPLACE, charge les marques depuis le dossier du jeu, puis saisis le nouvel ID et le modèle.\n")
     result.insert("end", "Donneur vide = ID du véhicule REPLACE détecté automatiquement.\n")
     result.insert("end", "Fiche technique complète + Dry-run = aperçu de courbe Hermite ; aucun BNDL n'est modifié.\n")
-    result.insert("end", "Catégorie / transmission / vitesses / pneus = métadonnées et preview uniquement ; aucune physique n'est écrite dans les BNDL.\n")
+    result.insert("end", "Catégorie = addon.json ; transmission / vitesses / pneus = rapport preview uniquement ; aucune physique n'est écrite dans les BNDL.\n")
     result.insert("end", "Inspecter le layout physique lit les tangentes, la boîte, l'aéro et les masses dans HI/LO.\n")
     result.insert("end", "L'écriture des stats custom reste verrouillée tant que le layout inline n'est pas validé.\n")
     result.insert("end", "Le 0–100 et les notes Rollout restent hérités du donneur jusqu'à calibration du modèle de jeu.\n")
