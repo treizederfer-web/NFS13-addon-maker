@@ -12,6 +12,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+
+GRAPH_PROFILE = "pc-retail-typed-resource-graph-inspection-v1"
+
 try:
     from .inspect_bndl_import_graph import _read_bundle_header_and_table
 except ImportError:  # Running the research script directly from its folder.
@@ -26,6 +29,31 @@ def parse_uint32(value: str, label: str) -> int:
     if not 0 <= parsed <= 0xFFFFFFFF:
         raise ValueError(f"{label}: value must fit uint32")
     return parsed
+
+
+def namespace_prefixes_from_graph(graph: dict[str, Any]) -> set[int]:
+    if graph.get("profile") != GRAPH_PROFILE:
+        raise ValueError(f"resource graph must use profile {GRAPH_PROFILE!r}")
+    if graph.get("read_only") is not True or graph.get("write_performed") is not False:
+        raise ValueError("resource graph must declare read_only=true and write_performed=false")
+
+    prefixes: set[int] = set()
+    for variant in ("HI", "LO"):
+        nodes = graph.get("variants", {}).get(variant, {}).get("nodes")
+        if not isinstance(nodes, list):
+            raise ValueError(f"resource graph is missing {variant}.nodes")
+        for node in nodes:
+            value = node.get("resource_id")
+            try:
+                rid = int(value, 16) if isinstance(value, str) else int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{variant} graph node has invalid ResourceID {value!r}") from exc
+            if not 0 <= rid <= 0xFFFFFFFFFFFFFFFF:
+                raise ValueError(f"{variant} graph node ResourceID outside uint64 range")
+            prefixes.add(rid >> 32)
+    if not prefixes:
+        raise ValueError("resource graph contains no ResourceID namespaces")
+    return prefixes
 
 
 def scan_resource_id_pool(
@@ -153,24 +181,27 @@ def main() -> int:
         description="Check a candidate low32 ResourceID range across selected namespaces."
     )
     parser.add_argument("--bndl-root", required=True, type=Path)
+    parser.add_argument("--resource-graph-report", required=True, type=Path)
     parser.add_argument("--start-id", required=True, type=lambda value: parse_uint32(value, "start-id"))
     parser.add_argument("--count", required=True, type=int)
     parser.add_argument(
         "--namespace-prefix",
-        required=True,
         action="append",
+        default=[],
         type=lambda value: parse_uint32(value, "namespace-prefix"),
-        help="32-bit upper ResourceID namespace; repeat for each source namespace.",
+        help="Additional 32-bit upper ResourceID namespace to scan; source namespaces are derived from the graph.",
     )
     parser.add_argument("--output", type=Path, default=Path("candidate-resource-id-pool-v1.json"))
     args = parser.parse_args()
 
     try:
+        graph = json.loads(args.resource_graph_report.read_text(encoding="utf-8"))
+        prefixes = namespace_prefixes_from_graph(graph) | set(args.namespace_prefix)
         result = scan_resource_id_pool(
             args.bndl_root,
             start_id=args.start_id,
             count=args.count,
-            namespace_prefixes=set(args.namespace_prefix),
+            namespace_prefixes=prefixes,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
