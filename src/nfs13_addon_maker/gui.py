@@ -454,17 +454,17 @@ def main() -> int:
                  "Hériter du donneur")
         )
 
-        configuration = project["report"].get("vehicle_configuration_preview", {})
+        configuration = project.get("vehicle_configuration", {})
         if isinstance(configuration, dict):
             transmission_var.set(
                 next((label for label, value in TRANSMISSION_OPTIONS.items()
                       if value == configuration.get("transmission")),
                      "Propulsion (RWD)")
             )
-            gear_count_var.set(str(configuration.get("gearCount", 6)))
+            gear_count_var.set(str(configuration.get("gear_count", 6)))
             tire_profile_var.set(
                 next((label for label, value in TIRE_PROFILE_OPTIONS.items()
-                      if value == configuration.get("tireProfile")),
+                      if value == configuration.get("tire_profile")),
                      "Série / Sport")
             )
 
@@ -480,9 +480,12 @@ def main() -> int:
         status.set(f"ADDON chargé : {manifest.get('model', 'véhicule')} — ID {project['vehicle_id']}.")
         result.delete("1.0", "end")
         result.insert("end", f"Dossier ADDON ouvert : {project['directory']}\n")
-        result.insert("end", "L'identité et addon.json seront conservés. Le bouton « Mettre à jour les stats » ne remplacera que HI, LO et conversion-report.json.\n")
+        result.insert("end", f"Fiche technique restaurée depuis : {project.get('performance_source', 'indisponible')}.\n")
+        result.insert("end", "Le manifeste d'identité est conservé ; la mise à jour synchronise aussi custom_performance et les empreintes HI/LO dans addon.json.\n")
+        if project.get("performance_fallback_error"):
+            result.insert("end", "Relecture physique impossible : " + str(project["performance_fallback_error"]) + "\n")
         if not performance_spec:
-            result.insert("end", "Aucune fiche technique précédente n'a été trouvée dans le rapport : renseigne les 7 champs avant la mise à jour.\n")
+            result.insert("end", "Aucune fiche technique complète n'a pu être relue. Vérifie le layout physique ou renseigne les 7 champs.\n")
 
     def build_arguments(mode: str) -> list[str]:
         if mode == "update-addon":
@@ -510,6 +513,24 @@ def main() -> int:
                 )
             for key, option in performance_fields:
                 args += [option, fields[key].get().strip()]
+
+            transmission_label = transmission_var.get()
+            tire_profile_label = tire_profile_var.get()
+            if transmission_label not in TRANSMISSION_OPTIONS:
+                raise ValueError("Choisis une transmission valide.")
+            if tire_profile_label not in TIRE_PROFILE_OPTIONS:
+                raise ValueError("Choisis un profil d'adhérence valide.")
+            try:
+                gear_count = int(gear_count_var.get())
+            except ValueError as exc:
+                raise ValueError("Le nombre de vitesses doit être compris entre 4 et 8.") from exc
+            if not 4 <= gear_count <= 8:
+                raise ValueError("Le nombre de vitesses doit être compris entre 4 et 8.")
+            args += [
+                "--transmission", TRANSMISSION_OPTIONS[transmission_label],
+                "--gear-count", str(gear_count),
+                "--tire-profile", TIRE_PROFILE_OPTIONS[tire_profile_label],
+            ]
             return args
 
         if mode == "convert" and existing_project.get("directory"):
