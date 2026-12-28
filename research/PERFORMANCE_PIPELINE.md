@@ -44,3 +44,21 @@ The writer API is mode-independent. The current v0.2.0a7 GUI implements REPLACE 
 The GT-R Egoist dataset provides useful parser fixtures: the HandlingBehaviour root has an Engine reference, the Power_curve object has a TorqueCurve pointer, and the torque point records use a Point2DWithTangents shape. Its physical definition also has a main-body mass field. Those findings are specific to the inspected GT-R resources until the converter resolves every active field through schemas and confirms it across multiple replacement cars.
 
 The AeroBehaviour scalar at `+0x60` is a design-top-speed value, not downforce. Do not expose it as a downforce control.
+
+
+## ADDON manifest persistence and read-only reopen (2026-12-28)
+
+The GUI now persists a complete `custom_performance` block in `addon.json` when generating a new ADDON and when updating an existing ADDON. It contains the seven numerical technical-sheet values (`power_hp`, `peak_torque_nm`, `peak_torque_rpm`, `peak_power_rpm`, `redline_rpm`, `mass_kg`, `top_speed_kmh`), together with `transmission`, `gear_count`, `tire_profile` and `metadata_version`. If no custom numerical sheet was supplied during initial generation, those seven values are stored as JSON null while the selected configuration is retained.
+
+The manifest also records SHA-256 fingerprints of the generated HI and LO BNDLs. On **Ouvrir un ADDON déjà généré…**:
+1. If all seven values are present and both current BNDL fingerprints match, the GUI restores the technical sheet directly from `addon.json`.
+2. If `custom_performance` is missing/incomplete, fingerprints are missing, or either BNDL has been changed externally, the program opens both current BNDLs and runs `inspect_performance_layout()` read-only. It derives the technical sheet from the current HI values, while resolving the paired HI/LO layout.
+3. For older packages only, if physical inspection itself fails, the previous conversion report remains a final compatibility fallback. The GUI reports where the values came from and any fallback error.
+
+The physical readback derives maximum HP and its RPM from the serialized torque curve (the inspector's Hermite tangent representation when available), uses the schema-resolved peak-torque / peak-torque RPM / redline scalars, sums rigid-body masses, and converts `AerodynamicBehaviour.DesignTopSpeed` from mph to km/h. In this currently supported physical layout the curve's X axis and RPM scalars are already RPM, torque is Nm and mass is kg; no unsupported rad/s, m/s or W/kW conversion is assumed. The boost top speed is deliberately not substituted for design top speed.
+
+A schema correction was also made in `inspect_performance_layout()`: `Point2D.XY` may be represented as an inline array of two float32 elements with a separate count property (element size 4, count 2), rather than a single 8-byte inline field. The reader now resolves the declared count field from the GenesysType schema, requires exactly two elements and checks schema/chunk bounds before reading. This preserves strict validation and restores read-only curve extraction for that schema form.
+
+The `update-addon` transaction now stages and validates HI, LO, the updated `addon.json` and `conversion-report.json`, then publishes all four with rollback. It updates the saved numerical values, preview-only configuration choices and HI/LO hashes together. Vehicle identity fields, assets and unrelated user files remain intact; it does not run identity retargeting a second time.
+
+Validation: GitHub Actions run #98, commit `c972b5fc043f2ddb12c9abf5df638fbdf2972ef2`, compiled the package and passed 87 unit tests. These are synthetic/unit tests; no user-local GUI session or actual ADDON BNDL reopen has yet been confirmed.
