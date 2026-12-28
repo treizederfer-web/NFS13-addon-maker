@@ -234,3 +234,17 @@ The current production graph helpers are not yet a generic ResourceGraph engine:
 Next Maker implementation should add a production graph abstraction only after tests define typed edge semantics. The first safe milestone is read-only generic graph inventory (all supported node/edge types, explicit HI/LO matching and external reference classification), followed by an ownership classifier that refuses ambiguity. Do not turn the research inspector's local incoming-owner boolean into a production ownership decision.
 
 Current code references: §src/nfs13_addon_maker/genesys.py§, §src/nfs13_addon_maker/retarget.py§, §research/inspect_resource_graph.py§, §src/nfs13_addon_maker/bndl.py§.
+
+
+## 12. Read-only graph traversal milestone — implemented and CI-verified
+
+Commit `52b711a9489fd109933b5752f4f2659cd29d48db` changes the research inspector's follow set from only TYPE_OBJECT to all supported data-node types in NODE_TYPES:
+- GenesysObject (0x015)
+- ConvexHull (0x303)
+- GraphicsSpec (0x106)
+
+GenesysType (0x014) remains a distinct schema-metadata category and is not recursively treated as vehicle payload. This is intentionally a small read-only discovery change; it does not change `retarget.py`, rewrite IDs, or classify ownership.
+
+Commit `b6ed177d9832e06b7f2ba03b71531adf058ca616` adds a synthetic regression test where a GraphicsSpec imports a ConvexHull which itself imports another GraphicsSpec. GitHub Actions run **52289606295** completed successfully (`Python tests`, conclusion `success`).
+
+Next evidence step: run the expanded inspector against the existing GT-R and Supra HI/LO source bundles and compare graph/resource/import counts with the earlier reports. Do not infer new ownership from increased graph reachability alone; external incoming-reference and schema semantics remain required.
