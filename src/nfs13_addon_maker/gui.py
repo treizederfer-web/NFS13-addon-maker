@@ -14,6 +14,26 @@ from .destinations import resolve_output_directory, suggested_addon_folder_name
 DEFAULT_GAME_DIR = Path(r"D:\EA\Need for Speed(TM) Most Wanted")
 CUSTOM_OPTION = "Custom — marque absente du jeu"
 
+VEHICLE_CLASS_OPTIONS = {
+    "Hériter du donneur": "inherit",
+    "Exotic": "Exotic",
+    "Sports": "Sports",
+    "Muscle": "Muscle",
+    "Race": "Race",
+    "SUV": "SUV",
+    "Everyday": "Everyday",
+}
+TRANSMISSION_OPTIONS = {
+    "Propulsion (RWD)": "RWD",
+    "Intégrale (AWD)": "AWD",
+    "Traction (FWD)": "FWD",
+}
+TIRE_PROFILE_OPTIONS = {
+    "Série / Sport": "series_sport",
+    "Super-Sport": "super_sport",
+    "Hypercar / Track": "hypercar_track",
+}
+
 
 def main() -> int:
     try:
@@ -25,8 +45,8 @@ def main() -> int:
 
     root = tk.Tk()
     root.title("NFS13 Addon Maker — REPLACE → ADDON")
-    root.geometry("980x1010")
-    root.minsize(850, 880)
+    root.geometry("1000x1050")
+    root.minsize(850, 900)
 
     fields: dict[str, tk.StringVar] = {}
 
@@ -106,11 +126,25 @@ def main() -> int:
     add_entry(identity_box, 3, 0, "Nom du modèle", "model", "")
     ttk.Label(identity_box, text="Description").grid(row=3, column=2, sticky="w", padx=(0, 6), pady=4)
     ttk.Entry(identity_box, textvariable=var("description")).grid(row=3, column=3, sticky="ew", pady=4)
+    ttk.Label(identity_box, text="Catégorie / Classe").grid(row=4, column=0, sticky="w", padx=(0, 6), pady=4)
+    vehicle_class_var = var("vehicle_class", "Hériter du donneur")
+    vehicle_class_combo = ttk.Combobox(
+        identity_box,
+        textvariable=vehicle_class_var,
+        values=list(VEHICLE_CLASS_OPTIONS),
+        state="readonly",
+    )
+    vehicle_class_combo.grid(row=4, column=1, sticky="ew", padx=(0, 12), pady=4)
+    ttk.Label(
+        identity_box,
+        text="Hériter du donneur conserve sa catégorie ; une classe choisie est enregistrée comme métadonnée ADDON.",
+        wraplength=900,
+    ).grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
     ttk.Label(
         identity_box,
         text="Donneur NFS13Fix vide = ID du véhicule REPLACE détecté automatiquement dans les bundles source.",
         wraplength=900,
-    ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+    ).grid(row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
 
     performance_box = ttk.LabelFrame(outer, text="Aperçu de performances — fiche technique unique", padding=10)
     performance_box.pack(fill="x", pady=(0, 8))
@@ -123,23 +157,52 @@ def main() -> int:
     add_entry(performance_box, 2, 0, "Régime max (RPM)", "redline_rpm", width=14)
     add_entry(performance_box, 2, 2, "Masse à vide (kg)", "mass_kg", width=14)
     add_entry(performance_box, 3, 0, "Vitesse max (km/h)", "top_speed_kmh", width=14)
+
+    ttk.Label(performance_box, text="Transmission").grid(row=4, column=0, sticky="w", padx=(0, 6), pady=4)
+    transmission_var = var("transmission", "Propulsion (RWD)")
+    ttk.Combobox(
+        performance_box,
+        textvariable=transmission_var,
+        values=list(TRANSMISSION_OPTIONS),
+        state="readonly",
+    ).grid(row=4, column=1, sticky="ew", padx=(0, 12), pady=4)
+    ttk.Label(performance_box, text="Nombre de vitesses").grid(row=4, column=2, sticky="w", padx=(0, 6), pady=4)
+    gear_count_var = var("gear_count", "6")
+    ttk.Spinbox(
+        performance_box,
+        from_=4,
+        to=8,
+        increment=1,
+        textvariable=gear_count_var,
+        width=8,
+        state="readonly",
+    ).grid(row=4, column=3, sticky="w", pady=4)
+
+    ttk.Label(performance_box, text="Profil d'adhérence / Pneus").grid(row=5, column=0, sticky="w", padx=(0, 6), pady=4)
+    tire_profile_var = var("tire_profile", "Série / Sport")
+    ttk.Combobox(
+        performance_box,
+        textvariable=tire_profile_var,
+        values=list(TIRE_PROFILE_OPTIONS),
+        state="readonly",
+    ).grid(row=5, column=1, columnspan=3, sticky="ew", pady=4)
+
     ttk.Label(
         performance_box,
         text=(
-            "Laisse toute la fiche vide pour conserver la physique du REPLACE. Pour préparer un profil custom, "
-            "renseigne les 7 champs puis lance Analyser / Dry-run : l'outil calcule un aperçu mathématique de "
-            "la courbe de couple et inspecte les champs physiques du donneur, sans modifier les BNDL. "
-            "L'écriture physique reste désactivée tant que le stockage inline des tangentes Hermite n'est pas "
-            "confirmé dans les deux variantes HI/LO. Aucun HP/vitesse/Rollout custom n'est écrit à ce stade."
+            "Laisse les 7 champs moteur/châssis numériques vides pour conserver la physique du REPLACE. "
+            "Les sélections Catégorie, Transmission, Vitesses et Pneus sont enregistrées dans addon.json / "
+            "le rapport comme profil déclaratif, mais restent en preview : aucun BNDL ni paramètre physique "
+            "n'est modifié. La courbe Hermite demeure elle aussi un aperçu mathématique."
         ),
         wraplength=900,
         justify="left",
-    ).grid(row=4, column=0, columnspan=4, sticky="w", pady=(6, 0))
+    ).grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
     output_box = ttk.LabelFrame(outer, text="Destination", padding=10)
     output_box.pack(fill="x", pady=(0, 8))
     output_box.columnconfigure(1, weight=1)
-    ttk.Label(output_box, text="Dossier ADDON", width=13).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=4)
+    ttk.Label(output_box, text="Dossier ADDON", width=16).grid(row=0, column=0, sticky="w", padx=(0, 8), pady=4)
     output_entry = ttk.Entry(output_box, textvariable=var("output"))
     output_entry.grid(row=0, column=1, sticky="ew", pady=4)
 
@@ -332,6 +395,29 @@ def main() -> int:
             return ["-m", "nfs13_addon_maker", mode, "--hi", hi, "--lo", lo]
         vehicle_id = parse_id("vehicle_id")
         args = ["-m", "nfs13_addon_maker", mode, "--hi", hi, "--lo", lo, "--vehicle-id", vehicle_id]
+
+        vehicle_class_label = vehicle_class_var.get()
+        transmission_label = transmission_var.get()
+        tire_profile_label = tire_profile_var.get()
+        if vehicle_class_label not in VEHICLE_CLASS_OPTIONS:
+            raise ValueError("Choisis une catégorie ADDON valide.")
+        if transmission_label not in TRANSMISSION_OPTIONS:
+            raise ValueError("Choisis une transmission valide.")
+        if tire_profile_label not in TIRE_PROFILE_OPTIONS:
+            raise ValueError("Choisis un profil d'adhérence valide.")
+        try:
+            gear_count = int(gear_count_var.get())
+        except ValueError as exc:
+            raise ValueError("Le nombre de vitesses doit être compris entre 4 et 8.") from exc
+        if not 4 <= gear_count <= 8:
+            raise ValueError("Le nombre de vitesses doit être compris entre 4 et 8.")
+        args += [
+            "--vehicle-class", VEHICLE_CLASS_OPTIONS[vehicle_class_label],
+            "--transmission", TRANSMISSION_OPTIONS[transmission_label],
+            "--gear-count", str(gear_count),
+            "--tire-profile", TIRE_PROFILE_OPTIONS[tire_profile_label],
+        ]
+
         performance_fields = (
             ("power_hp", "--power-hp"),
             ("peak_torque_nm", "--peak-torque-nm"),
@@ -490,6 +576,7 @@ def main() -> int:
     result.insert("end", "Sélectionne les BNDL HI/LO du mod REPLACE, charge les marques depuis le dossier du jeu, puis saisis le nouvel ID et le modèle.\n")
     result.insert("end", "Donneur vide = ID du véhicule REPLACE détecté automatiquement.\n")
     result.insert("end", "Fiche technique complète + Dry-run = aperçu de courbe Hermite ; aucun BNDL n'est modifié.\n")
+    result.insert("end", "Catégorie / transmission / vitesses / pneus = métadonnées et preview uniquement ; aucune physique n'est écrite dans les BNDL.\n")
     result.insert("end", "Inspecter le layout physique lit les tangentes, la boîte, l'aéro et les masses dans HI/LO.\n")
     result.insert("end", "L'écriture des stats custom reste verrouillée tant que le layout inline n'est pas validé.\n")
     result.insert("end", "Le 0–100 et les notes Rollout restent hérités du donneur jusqu'à calibration du modèle de jeu.\n")
