@@ -3,7 +3,7 @@
 ## 0.2.0a4 — Vehicle configuration preview
 - Added donor-inherited ADDON category selection and explicit Exotic/Sports/Muscle/Race/SUV/Everyday overrides.
 - Added preview-only transmission, gear-count (4–8) and tyre/grip-profile selections.
-- Stored the selections in addon.json and dry-run/conversion JSON reports as metadata only; the manifest marks technical settings as preview-only and not applied to BNDL.
+- Stored the category as `vehicleClass` in addon.json; drivetrain, gear count and tyre/grip selections remain report-only preview data and are not persisted or applied to BNDL.
 - Expanded validation and unit tests for the new configuration model and manifest metadata.
 - Widened the Destination label so “Dossier ADDON” is fully visible.
 
