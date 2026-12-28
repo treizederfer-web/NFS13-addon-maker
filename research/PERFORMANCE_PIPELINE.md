@@ -6,6 +6,12 @@ A mod author must not enter one set of numbers for the garage / vehicle-list dis
 
 The current technical-sheet preview accepts: peak power, peak torque, peak torque RPM, peak power RPM, redline RPM, curb mass, and target top speed. A constrained three-knot Hermite curve preview is solved to honour the torque peak and the requested power point. The low-RPM knot currently uses a documented provisional 70% torque assumption. This is a calculation preview, not yet the game's final interpolation.
 
+## Creation modes
+
+The future GUI has two source modes: **REPLACE → ADDON** (third-party HI/LO pair) and **FROM SCRATCH** (a native game HI/LO pair selected as donor). These modes must share source validation, identity retargeting, physics profile matching, staged writes, read-back and report generation. FROM SCRATCH is donor-based cloning, not zero-resource synthesis.
+
+Physics availability is determined by the verified donor fingerprint, not simply by the selected GUI mode. The V4.0.3 writer remains a restricted GT-R Egoist / U9X calibration profile; it is not a universal technical-specification writer. A native donor without a matching registered profile remains inspect-only for custom physics. The full UI/backend design is in [CREATION_MODES_DESIGN.md](CREATION_MODES_DESIGN.md). This architecture is documented but not yet implemented in v0.2.0a5.
+
 ## Pipeline
 
 1. **Technical specification (single input).** Accept published or measured source facts: peak power and its RPM, peak torque and its RPM or plateau, redline, mass, drivetrain, gear count (and known ratios when available), tyre dimensions, and aerodynamic facts when available. Each value carries a source / confidence marker; unknown values are estimated explicitly rather than silently treated as facts.
