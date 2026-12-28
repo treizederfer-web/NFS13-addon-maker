@@ -16,13 +16,13 @@ The current technical-sheet preview accepts: peak power, peak torque, peak torqu
 6. **Generate presentation data from the read-back model.** Derive display HP, top speed, 0–100, and NFS13Fix Rollout ratings from that same final model. Never accept independent user overrides for those presentation fields in the normal workflow.
 7. **Report assumptions and validation.** Include inputs, assumptions, derived values, read-back values, and any in-game calibration residuals in the conversion report.
 
-## Current implementation boundary (v0.2.0a3)
+## Current implementation boundary (v0.2.0a5)
 
-- The standard converter still retargets the verified PC REPLACE identity graph and packages `addon.json`; it preserves the source handling and physical-definition data.
-- The single-source specification model and three-knot Hermite calculator are implemented for preview. They do not serialize changes to the handling BNDL and do not write display stats.
-- `inspect-performance` is a read-only probe for both HI and LO. It reports the power-curve scalar fields, raw torque-point data, import offsets, tangent block bytes and candidate float-pair positions; gearbox final drive; aero design/boost top-speed values; and the physical rigid-body mass array and total.
-- The probe is specifically needed because the PC GT-R `Point2DWithTangents` inline `Point2D` layout is ambiguous when the schema's inherited offsets are applied naively. Its output must be reviewed from the user's actual Skyline HI and LO pair before writing.
-- `convert` explicitly refuses a full custom-performance sheet in this preview release. A regular conversion with no performance sheet remains available.
+- The standard converter retargets the verified PC REPLACE identity graph and packages `addon.json`; it preserves the source handling and physical-definition data.
+- The single-source specification model and three-knot Hermite calculator are implemented for preview. They do not serialize changes in the generic converter or write display stats.
+- `inspect-performance` is a read-only probe for both HI and LO. It reports power-curve scalars, torque-point bytes, tangent blocks, candidate float-pair positions, gearbox final drive, aero speed fields and rigid-body masses.
+- A separate V4.0.3 writer has been validated for a strict GT-R Egoist / U9X donor profile. It is fingerprinted to that donor's curve, gearbox and mass data and is not a generic writer for vehicles such as the S2000 AP2.
+- `convert` therefore still refuses a custom-performance sheet until the donor-specific layout and physics model have been integrated and validated. A regular identity-retarget conversion without a custom-performance sheet remains available.
 - Manual display-stat injection was removed from the manifest builder. It cannot accept standalone `displayStats`, so there is no second manual source of performance numbers.
 - The 0–100 acceleration and seven Rollout ratings remain ungenerated until a physics model can be compared with repeatable in-game measurements.
 
