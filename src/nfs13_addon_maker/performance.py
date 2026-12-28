@@ -321,6 +321,26 @@ def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
     return position
 
 
+def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
+    """Resolve the XY pair inside an inline nested Genesys value by schema."""
+    if field.flags & 0x01:
+        raise BundleError(f"{label}: expected inline storage, found a pointer field")
+    nested_schema = type_db.for_resource(field.type_id) if field.type_id else None
+    if nested_schema is None:
+        raise BundleError(f"{label}: nested Genesys schema is missing")
+    if nested_schema.size <= 0 or field.size < nested_schema.size:
+        raise BundleError(
+            f"{label}: inline field size {field.size:#x} is smaller than nested schema "
+            f"size {nested_schema.size:#x}"
+        )
+    xy_field = _schema_field(type_db, nested_schema, HASH_POINT_XY, label + ".XY")
+    if xy_field.flags != 0 or xy_field.size != 8:
+        raise BundleError(f"{label}.XY: expected an inline float2 field, got size={xy_field.size:#x}, flags={xy_field.flags:#x}")
+    if xy_field.offset < 0 or xy_field.offset + 8 > nested_schema.size:
+        raise BundleError(f"{label}.XY: schema field extends beyond its nested value")
+    return nested_schema, xy_field
+
+
 def _locate_handling_nodes(resource: Resource, type_db: TypeDatabase) -> dict[str, Any]:
     if resource.type_id != TYPE_OBJECT:
         raise BundleError("HandlingBehaviour resource is not a GenesysObject")
@@ -381,6 +401,7 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
         bodies.append({
             "index": index,
             "base": f"0x{base:X}",
+            "mass_offset": f"0x{base + mass_field.offset:X}",
             "mass_kg": mass,
             "is_main_body": index == main_index,
         })
@@ -407,8 +428,10 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         "profile": "pc-retail-performance-layout-probe-v1",
         "source_vehicle_id": source_id,
         "write_performed": False,
+        "write_ready": False,
+        "write_blockers": [],
         "variants": {},
-        "interpretation": "Raw alternatives only; torque-point field semantics require review before any write.",
+        "interpretation": "Schema-driven inspection; inline tangent coordinates are only writeable when their nested XY fields resolve unambiguously in both HI and LO.",
     }
 
     for variant, bundle in (("HI", hi), ("LO", lo)):
@@ -446,6 +469,25 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         xy_field = _schema_field(type_db, point_schema, HASH_POINT_XY, "Point2DWithTangents.XY")
         tangent_in_field = _schema_field(type_db, point_schema, HASH_POINT_TANGENT_IN, "Point2DWithTangents.TangentIn")
         tangent_out_field = _schema_field(type_db, point_schema, HASH_POINT_TANGENT_OUT, "Point2DWithTangents.TangentOut")
+        tangent_resolution_errors: list[str] = []
+        tangent_in_nested = tangent_in_xy = None
+        tangent_out_nested = tangent_out_xy = None
+        try:
+            tangent_in_nested, tangent_in_xy = _resolve_inline_xy(
+                type_db, tangent_in_field, "Point2DWithTangents.TangentIn"
+            )
+        except BundleError as exc:
+            tangent_resolution_errors.append(str(exc))
+        try:
+            tangent_out_nested, tangent_out_xy = _resolve_inline_xy(
+                type_db, tangent_out_field, "Point2DWithTangents.TangentOut"
+            )
+        except BundleError as exc:
+            tangent_resolution_errors.append(str(exc))
+        if xy_field.flags != 0 or xy_field.size != 8:
+            tangent_resolution_errors.append(
+                f"Point2DWithTangents.XY: expected inline float2, got size={xy_field.size:#x}, flags={xy_field.flags:#x}"
+            )
         point_records = []
         imports = identity.handling_resource.imports(bundle.endian)
         for index in range(count):
@@ -454,20 +496,45 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 raise BundleError(f"{variant}: torque point {index} lies outside chunk 0")
             ti = base + tangent_in_field.offset
             to = base + tangent_out_field.offset
-            point_records.append({
+            if ti < base or ti + tangent_in_field.size > base + point_schema.size:
+                raise BundleError(f"{variant}: TangentIn field extends beyond torque point {index}")
+            if to < base or to + tangent_out_field.size > base + point_schema.size:
+                raise BundleError(f"{variant}: TangentOut field extends beyond torque point {index}")
+            tangent_in_xy_offset = ti + tangent_in_xy.offset if tangent_in_xy is not None else None
+            tangent_out_xy_offset = to + tangent_out_xy.offset if tangent_out_xy is not None else None
+            record = {
                 "index": index,
                 "base": f"0x{base:X}",
                 "stride": point_schema.size,
                 "parent_xy_offset": f"0x{base + xy_field.offset:X}",
-                "parent_xy_float2": list(struct.unpack_from("<2f", data, base + xy_field.offset)),
+                "parent_xy_float2": list(struct.unpack_from(bundle.endian + "2f", data, base + xy_field.offset)),
                 "tangent_in_field_offset": f"0x{ti:X}",
-                "tangent_in_raw_24": data[ti:ti + 24].hex(),
+                "tangent_in_raw": data[ti:ti + tangent_in_field.size].hex(),
                 "tangent_in_float2_at_0": list(struct.unpack_from(bundle.endian + "2f", data, ti)),
-                "tangent_in_float2_at_0xC": list(struct.unpack_from(bundle.endian + "2f", data, ti + 0x0C)),
+                "tangent_in_float2_at_0xC": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, ti + 0x0C))
+                    if tangent_in_field.size >= 0x14 else None
+                ),
+                "tangent_in_xy_offset": f"0x{tangent_in_xy_offset:X}" if tangent_in_xy_offset is not None else None,
+                "tangent_in_xy_float2": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, tangent_in_xy_offset))
+                    if tangent_in_xy_offset is not None else None
+                ),
                 "tangent_out_field_offset": f"0x{to:X}",
-                "tangent_out_raw_24": data[to:to + 24].hex(),
+                "tangent_out_raw": data[to:to + tangent_out_field.size].hex(),
                 "tangent_out_float2_at_0": list(struct.unpack_from(bundle.endian + "2f", data, to)),
-                "tangent_out_float2_at_0xC": list(struct.unpack_from(bundle.endian + "2f", data, to + 0x0C)),
+                "tangent_out_float2_at_0xC": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, to + 0x0C))
+                    if tangent_out_field.size >= 0x14 else None
+                ),
+                "tangent_out_xy_offset": f"0x{tangent_out_xy_offset:X}" if tangent_out_xy_offset is not None else None,
+                "tangent_out_xy_float2": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, tangent_out_xy_offset))
+                    if tangent_out_xy_offset is not None else None
+                ),
+            }
+            point_records.append({
+                **record,
                 "imports_in_record": [
                     {"offset": f"0x{i.offset:X}", "resource_id": f"0x{i.resource_id:016X}"}
                     for i in imports if base <= i.offset < base + point_schema.size
@@ -499,8 +566,20 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             "torque_point_schema_size": point_schema.size,
             "torque_point_schema_fields": {
                 "XY": {"offset": f"0x{xy_field.offset:X}", "size": xy_field.size, "flags": xy_field.flags},
-                "TangentIn": {"offset": f"0x{tangent_in_field.offset:X}", "size": tangent_in_field.size, "flags": tangent_in_field.flags},
-                "TangentOut": {"offset": f"0x{tangent_out_field.offset:X}", "size": tangent_out_field.size, "flags": tangent_out_field.flags},
+                "TangentIn": {
+                    "offset": f"0x{tangent_in_field.offset:X}", "size": tangent_in_field.size,
+                    "flags": tangent_in_field.flags,
+                    "nested_schema_id": f"0x{tangent_in_nested.schema_id:X}" if tangent_in_nested else None,
+                    "nested_schema_size": tangent_in_nested.size if tangent_in_nested else None,
+                    "nested_xy_offset": f"0x{tangent_in_xy.offset:X}" if tangent_in_xy else None,
+                },
+                "TangentOut": {
+                    "offset": f"0x{tangent_out_field.offset:X}", "size": tangent_out_field.size,
+                    "flags": tangent_out_field.flags,
+                    "nested_schema_id": f"0x{tangent_out_nested.schema_id:X}" if tangent_out_nested else None,
+                    "nested_schema_size": tangent_out_nested.size if tangent_out_nested else None,
+                    "nested_xy_offset": f"0x{tangent_out_xy.offset:X}" if tangent_out_xy else None,
+                },
             },
             "torque_points_raw": point_records,
             "aerodynamic": {
@@ -512,5 +591,34 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             "gearboxes": gearboxes,
             "physical_resource_id": f"0x{identity.physical_definition.resource_id:016X}",
             "physical_mass_layout": _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian),
+            "write_ready": not (
+                tangent_resolution_errors
+                or count < 3
+                or not gearboxes
+                or not math.isfinite(_read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian))
+                or _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian) <= 0
+                or not all(item["mass_kg"] > 0 for item in _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian)["rigid_bodies"])
+            ),
+            "write_blockers": [
+                *tangent_resolution_errors,
+                *([f"{variant}: torque curve has {count} points; at least 3 are required"] if count < 3 else []),
+                *([f"{variant}: no gearbox final-drive field was found"] if not gearboxes else []),
+                *([f"{variant}: design top speed must be positive"] if _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian) <= 0 else []),
+                *([f"{variant}: rigid-body masses must all be positive"] if not all(item["mass_kg"] > 0 for item in _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian)["rigid_bodies"]) else []),
+            ],
         }
+    all_blockers = [
+        blocker
+        for variant in ("HI", "LO")
+        for blocker in report["variants"][variant]["write_blockers"]
+    ]
+    if report["variants"]["HI"]["torque_curve_count"] != report["variants"]["LO"]["torque_curve_count"]:
+        all_blockers.append("HI/LO torque-curve point counts differ")
+    report["write_blockers"] = all_blockers
+    report["write_ready"] = not all_blockers and all(report["variants"][v]["write_ready"] for v in ("HI", "LO"))
+    report["interpretation"] = (
+        "HI/LO schema walk resolved every required inline field; the generic writer can use these per-bundle offsets."
+        if report["write_ready"]
+        else "Read-only layout available, but one or more required fields are ambiguous or unsupported for writing."
+    )
     return report
