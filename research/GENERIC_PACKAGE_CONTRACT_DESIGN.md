@@ -357,3 +357,33 @@ Historical report files were retained locally:
 - normalized ZIP SHA-256: a6b605f16fddba982a4d06b44597c21bb86ce0ea48a31ebb338b4cec768df3dd.
 
 Next real-input validation is to run the new v3 inspector on the same GT-R source pair and then on Supra 122682, preserving both old report files for direct comparison. The v3 result should expose any imports nested behind 0x051/0x0B0/0x0B2/0x060 and give their type/stream/import-count details. Global ownership classification remains a separate step.
+
+
+## 19. Resource type name registry — diagnostic labels only
+
+A reference-name table now exists in `src/nfs13_addon_maker/resource_types.py`. The read-only v3 inspector annotates:
+- every discovered resource node with `type_name`;
+- each import edge with `target_type_names`;
+- each local target detail with `type_name`;
+- unresolved imports with readable `other_variant_type_names` when the opposite variant contains a match.
+
+The current type-name list is transcribed from BNDLExplorer `bndlx/restypes.py` at revision `9e2ed011d9497adc417c203798304d2c0fa34e5b`. BNDLExplorer explicitly attributes the names to PS3 prototype debug data. Treat these labels as a cross-platform research aid, not proof that PC payload layouts are identical or fully decoded. A readable type name is not a schema, a semantic ownership decision or permission to rewrite that resource.
+
+Useful labels for the real GT-R report include:
+- `0x051 Model`;
+- `0x060 PolygonSoupList`;
+- `0x0B0 AnimationList`;
+- `0x0B2 Skeleton`;
+- `0x0B3 Animation`;
+- `0x106 VehicleGraphicsSpec`;
+- `0x303 ConvexHull`.
+
+Unknown values get a stable fallback such as `Type 0x0FE`. Do not add a type to the known table merely because an import edge or filename suggests a name; require an authoritative/traceable reference and record its provenance.
+
+Implementation:
+- Type table commit: `c3c750ccf19bdb439f5b6d737e266162c4ac07df`.
+- Inspector annotations: `a52e7d9478b1a8609e3f4f581a910ab4acad82cd`.
+- Tests: `69710a2aa06068c6b29fa81cd5806ac46f015b8c` introduced the assertions; `568a635721608445e90ee2371d28dcbc08f3549d` fixed the cross-class helper call.
+- GitHub Actions run **52295091433**: success; **123 tests** executed.
+
+This changes diagnostics only. It does not change all-type traversal, type-specific parsers, runtime routing, ownership classification or retargeting. The next step is to use these labels in the v3 GT-R/Supra reports, then decode actual PC payload formats for the types that form vehicle-owned branches.
