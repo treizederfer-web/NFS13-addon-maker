@@ -1,8 +1,8 @@
 # ADDON creation modes — architecture proposal
 
-**Status:** architecture decision / implementation plan (not yet implemented in code)  
+**Status:** two-mode UI/backend is still a design plan; schema-driven physics writer is implemented  
 **Applies to:** NFS13 Addon Maker  
-**Current code baseline:** v0.2.0a5, HEAD `4103a21287d46acd0901e2c396f52a0c08c9f69c`  
+**Current code baseline:** v0.2.0a6 (dynamic HI/LO physics writer; REPLACE → ADDON UI only)  
 **Date:** 2026-12-28
 
 ## Objective
@@ -20,7 +20,7 @@ Expose two explicit creation modes in the GUI while keeping one shared conversio
 - Input BNDLs are always read-only. In FROM SCRATCH, native game BNDLs are never edited in place; only new output copies are written under the selected output/Mods folder.
 - Never infer a vehicle resource ID from a filename alone when the BNDL itself can verify the VehicleComponent GameChangerID.
 - Never retarget every nearby resource ID by numeric range alone. Preserve the existing schema/reachability rules and expand only with explicit evidence.
-- A donor is "supported" only after both HI and LO pass the identity profile and the selected physics profile's complete structural/fingerprint checks.
+- A donor is eligible for custom physics only after both HI and LO pass the identity-retarget checks and the dynamic inspector resolves every required physical field without ambiguity. Physics eligibility is schema/layout-driven, not donor-fingerprint-driven.
 - A successful file read-back is not equivalent to an in-game validation. Reports must keep these proof levels separate.
 - The current NFS13Fix runtime manifest contract remains unchanged unless runtime support for new fields is implemented and tested. Store creation mode, donor source paths, asset-workspace details and physics profile evidence in `conversion-report.json`, not speculative `addon.json` fields.
 
@@ -43,11 +43,11 @@ Source panel:
 
 Workflow:
 1. Read the selected pair and detect/validate the source ID.
-2. Run the existing identity retarget plan for HI and LO.
-3. Inspect the handling/physical layout and evaluate registered donor/physics profiles.
+2. Run the dynamic physical inspection on the original HI/LO pair, resolving nested tangent XY, power scalars, mass offsets, aero speed fields and gearbox final drives through Genesys schemas.
+3. Run the existing identity retarget plan for HI and LO.
 4. If the identity profile is accepted, standard identity conversion remains available.
-5. Enable only the physics writers whose donor fingerprint and field layout match this exact pair in both HI and LO. Unknown/unmatched layouts keep custom writes disabled; dry-run and read-only inspection remain available.
-6. Write to a temporary sibling output, reopen and validate both bundles, then publish atomically (including the existing opt-in overwrite/rollback behavior).
+5. Enable the generic physical writer only when the inspector returns `write_ready: true` for both variants. No GT-R/U9X or per-car fingerprint is required; unknown/ambiguous layouts keep custom writes disabled.
+6. Write to a temporary sibling output, reopen and re-inspect both bundles, verify every physical value written, then publish atomically (including the existing opt-in overwrite/rollback behavior).
 
 This mode must not lose the ability to convert a valid mod that has no custom performance sheet.
 
@@ -66,29 +66,25 @@ Workflow:
 4. User chooses a target ADDON vehicle ID and fills manufacturer/model/year/category plus the technical specification.
 5. Set the NFS13Fix fallback donor reference to the selected native donor by default. Keep the new ADDON's own vehicle identity separate from that donor ID.
 6. Run the exact same ID-retarget pipeline on an in-memory copy of both native BNDLs. Original `VEHICLES\VEH_..._HI/LO.BNDL` files must remain byte-identical.
-7. Apply a physics writer only when the exact registered donor profile matches HI and LO and all read-back assertions pass.
+7. Apply the same schema-driven physics writer as Mode A when the HI/LO inspector returns write-ready; do not introduce a separate FROM SCRATCH physics implementation.
 8. Generate the same `addon.json`, `conversion-report.json`, HI and LO outputs as Mode A, plus a clearly labelled asset-workspace scaffold.
 
-### Important physics boundary for FROM SCRATCH
+### Generic physical writer — current implementation
 
-The existing standalone V4.0.3 writer is a **strict GT-R Egoist donor / U9X calibration path**. It verifies the GT-R's known resource graph and data fingerprints, updates both local HI/LO HandlingBehaviour copies, validates the five PhysicalDefinition child-resource mappings and checks the serialized read-back. Its U9X handling calculation preserves/scales the GT-R curve shape and uses explicit U9X calibration anchors (virtual RPM, aggregate power, target speed and nominal tyre size); the optional total-mass write is also guarded by the known GT-R rigid-body profile.
+The historical standalone V4.0.3 tool remains a GT-R Egoist / U9X calibration utility, but Addon Maker no longer imports its donor fingerprint or static offsets. The new Addon Maker writer uses dynamic field offsets returned by `inspect_performance_layout(hi, lo)`:
 
-Therefore:
-- Selecting the GT-R Egoist as a native donor can expose the registered V4.0.3/U9X profile, with its assumptions and limitations displayed to the user.
-- This does **not** mean any seven-field custom performance sheet is automatically writable for every GT-R-based target. The current U9X path is a specific calibration profile, not a universal spec-to-physics engine.
-- Other native donors are not "unlocked" merely because their BNDLs are present in the game. They need a separately validated physics profile.
-- Third-party REPLACE pairs can use the same writer only if their full HI/LO fingerprint matches a registered supported donor profile. A filename or source ID match alone is insufficient.
-- For the S2000 AP2, first inspect both HI and LO. Build a separate S2000 identity/physics profile from its own schemas, imports, tangent layout, gearbox, masses and read-back evidence; do not borrow GT-R offsets or fingerprints.
+- `Power_curve` scalar fields are resolved through Genesys member hashes and checked as inline float32 fields.
+- `TorqueCurve` and its count are resolved through the schema. Each torque-point record is bounded by the schema stride. The nested `TangentIn` and `TangentOut` type IDs must resolve to a `Point2D` schema containing an inline float2 `XY` member.
+- Every gearbox schema child is discovered through the Engine schema; its `Differential` member must be an inline float32 field.
+- Aero DesignTopSpeed and BoostTopSpeed are resolved through the AerodynamicBehaviour schema.
+- The PhysicalDefinition → RigidBodies array is decoded through schema fields, and each RigidBody.Mass absolute offset is returned.
+- HI and LO offsets are computed independently. Missing schemas, pointers where inline values are expected, fields outside the data chunk, import overlap, writable-field overlap, invalid values or mismatched torque-point counts block writing.
 
-A future registry can make support explicit, for example:
+The seven-field writer keeps the donor's torque-point count, samples the generated three-knot Hermite curve, scales existing rigid-body masses proportionally to the requested total, scales both detected aero speed scalars by the target/donor design-speed ratio and scales each detected gearbox final drive inversely by that ratio. These are explicit approximations and are recorded in `conversion-report.json`. Gear count, individual gear ratios, shift thresholds, transmission topology, tire grip, downforce, 0–100 and Rollout are not rewritten.
 
-| Profile key | Accepted donor fingerprint | Physics writer | State |
-|---|---|---|---|
-| `gtr_egoist_u9x_v4_0_3` | exact GT-R Egoist HI + LO data/layout | existing U9X calibration + guarded GT-R mass | known restricted profile |
-| `s2000_ap2_<revision>` | to be established from actual AP2 HI + LO | AP2-specific writer | not yet implemented |
-| other native/mod donors | exact profile required | profile-specific | inspect-only until proven |
+This removes per-car physics fingerprints and hard-coded offsets. It does **not** remove the existing identity-retarget restrictions: the selected pair must still satisfy the current verified VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec graph and resource relationship checks. Expanding those identity graph rules is separate work from making physics writes schema-driven.
 
-Each profile should have `matches(hi, lo)`, `plan(...)`, `apply(...)` and `verify_readback(...)` operations. The match step must fail closed if HI and LO differ or if any expected schema, import, array count, donor value or resource relationship is absent.
+The same function is intended for both REPLACE → ADDON and FROM SCRATCH. It is already wired to the REPLACE → ADDON **2. Générer l'ADDON** action. The FROM SCRATCH UI and native donor scanner are not implemented yet.
 
 ## Shared backend architecture
 
@@ -97,14 +93,14 @@ Refactor the current command flow around one source request/plan rather than bra
 - `CreationMode`: `replace_to_addon` or `from_scratch`.
 - `VehicleSource`: source kind, HI path, LO path, verified source vehicle ID, optional native game root, and user-facing donor label.
 - `ConversionRequest`: creation mode, source pair, new ADDON ID, NFS13Fix donor/fallback ID, manufacturer/model metadata, selected technical inputs, output and overwrite policy.
-- `DonorProfileRegistry`: identifies supported identity and physics profiles from actual HI/LO content.
+- `IdentityProfileRegistry`: retains the validated resource-graph rules for retargeting. The physical writer itself is schema-driven and does not require a donor profile.
 - `ConversionPlan`: stores the resolved source identity graph, resource ID map, optional physics write plans, manifest preview, output scaffold plan and report evidence.
 - One executor performs staged writes, read-back, semantic validation and final publication for either mode.
 
 Potential module boundaries:
 - `native_vehicles.py`: scan and pair native HI/LO files; resolve display metadata when its VehicleList structure is documented.
 - `sources.py`: source selection and validation shared by both modes.
-- `physics_profiles/`: explicit donor fingerprints and writer adapters; no donor-specific code in GUI widgets.
+- `physical_layout.py` / `performance.py`: dynamic Genesys field discovery, write plan, staged application and read-back. Additional adapters are only needed if another schema family genuinely differs; never create a registry of per-car offsets.
 - `assets.py`: create workspace folders and marker/readme files only until a genuine model/texture compiler exists.
 
 The GUI should only collect a `ConversionRequest` and display plan/report output. It should not implement independent retargeting or physics logic.
@@ -158,23 +154,23 @@ Before UI work, prove the engine functions using synthetic fixtures and the real
 3. Both modes produce equivalent identity-retarget plans when given the same source HI/LO pair.
 4. FROM SCRATCH sets the selected native donor as the NFS13Fix fallback by default and creates a new, non-overlapping ADDON identity.
 5. Source HI/LO hashes remain unchanged after dry-run and conversion.
-6. A supported GT-R pair selects only the explicit V4.0.3/U9X profile; report records the profile assumptions.
-7. A non-GT-R or mismatched HI/LO pair cannot enter that writer and returns an inspect-only reason.
-8. Physics writes are checked by fresh BNDL reopen and exact value read-back in each variant.
+6. Synthetic schema variants with different nested offsets use the same writer without any vehicle-ID or donor-hash fingerprint.
+7. Unknown/pointer-based/overlapping tangent or physical fields are rejected, with no mutation of the in-memory source resources.
+8. Multiple real donor pairs (including a S2000 AP2 pair) are inspected; every ready pair is converted and reopened with exact value read-back in both variants.
 9. Asset scaffold is created with README markers and no false claim of compiled model/texture support.
 10. Overwrite works in both modes and never targets the game's native `VEHICLES` directory.
 11. End-to-end test in Solo Free Roam for each donor profile before labelling it game-validated.
 
 ## Recommended implementation order
 
-1. User validates the current a5 package/tests and confirms the GUI state; do not mix untested a5 changes with the new architecture.
-2. Implement native vehicle discovery/pairing and an inspection-only donor picker.
-3. Add the FROM SCRATCH identity-only path using the existing retarget engine, source immutability checks, report mode marker and asset scaffold. The user can test cloning native donor assets before physics is integrated.
-4. Register V4.0.3 as an explicit restricted GT-R Egoist/U9X profile and route only exact-matching donors through it.
-5. Establish and add more profiles one donor at a time (S2000 AP2 is a candidate after HI/LO inspection).
-6. Generalize the single-source technical-spec-to-physics engine once each physical field/tangent convention has a proven writer and read-back.
+1. Run the complete automated suite on v0.2.0a6 and inspect the GUI with a known donor pair.
+2. Exercise `inspect-performance` and custom `convert` on at least two real HI/LO pairs with different point/tangent offsets; the S2000 AP2 is a priority candidate.
+3. Validate the generated BNDLs in game and compare their in-game torque, speed, shifting and handling to the technical-sheet model. Keep structural/read-back success separate from game validation.
+4. Expand the identity-retarget resource graph where other valid donors differ; do not confuse identity-profile failures with physical-writer eligibility.
+5. Implement native vehicle discovery/pairing and an inspection-only donor picker.
+6. Add the FROM SCRATCH identity-only path using the existing retarget engine, source immutability checks, report mode marker and asset scaffold. Reuse the same dynamic writer when the selected native pair is write-ready.
 7. Develop the 3D/material/texture importer as a separate subsystem after the BNDL graph and resource dependency rules are documented.
 
 ## Current decision
 
-Adopt the two-mode architecture. Keep one shared conversion/validation engine, add a native donor catalog and profile registry, and make physics availability depend on verified donor fingerprints rather than the UI mode alone. The mode selector must never act as a bypass around structural validation.
+Adopt the two-mode architecture and one shared conversion engine. Keep identity-retarget validation explicit, but make physical-write eligibility depend on dynamically resolved Genesys fields in both HI and LO—not donor fingerprints or per-car offset tables. The current UI remains REPLACE-only until the native donor picker and FROM SCRATCH executor are built.
