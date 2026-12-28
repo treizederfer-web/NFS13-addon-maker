@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0a9 — TorqueCurve pointer-slot bounds correction
+
+- Corrected the interpretation of Genesys `mu_type_size`: it describes each array element, not the storage width of a pointer field inside its parent object.
+- Validate the in-object TorqueCurve pointer as a four-byte slot within the Power_curve schema, while separately checking that the declared element size matches the Point2DWithTangents schema.
+- Keep rejection of genuinely out-of-bounds pointer slots, unsupported storage paths, external resource imports, duplicate point pointers and malformed element schemas.
+- Added a regression fixture matching the independently extracted MW2012 layout: TorqueCurve at offset `0x4C`, element size `0x48`, Power_curve schema size `0x54`. Also tests out-of-bounds pointers and element-size mismatches.
+- GitHub Actions Python tests run #54 (`52235507653`): package compileall succeeded and all 59 tests passed.
+- Validation boundary: this is a schema-level regression fix, not yet a successful inspection of the user's real Supra HI/LO pair or an in-game ADDON test.
+
 ## 0.2.0a8 — Genesys value-type and array indirection resolver
 
 - Decode the four ordered 2-bit Genesys value-type slots as value, pointer, array and offset operators instead of treating raw flags as a single pointer bit.
