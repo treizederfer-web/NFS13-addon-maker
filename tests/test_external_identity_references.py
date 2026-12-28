@@ -19,7 +19,7 @@ def make_bndl(entries, *, entry_offset=0x70):
     struct.pack_into("<4I", data, 0x14, 0, 0, 0, 0)
     struct.pack_into("<IQ", data, 0x24, 0, 0)
     for index, (resource_id, type_id, stream) in enumerate(entries):
-        offset = 0x70 + index * 0x48
+        offset = entry_offset + index * 0x48
         struct.pack_into("<Q", data, offset, resource_id)
         struct.pack_into("<I", data, offset + 0x3C, type_id)
         struct.pack_into("<B", data, offset + 0x43, stream)
