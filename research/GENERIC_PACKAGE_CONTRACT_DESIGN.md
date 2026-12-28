@@ -265,17 +265,18 @@ This is a high-priority real-input validation, but it does not yet establish tha
 
 ## 14. Report profile versioning and real-input command
 
-The expanded inspector now emits profile `pc-retail-typed-resource-graph-inspection-v2` and defaults to `resource-graph-report-v2.json`. This prevents the pre-expansion reports from being mistaken for the new traversal output and avoids overwriting the old v1 report by default.
+The first recursive inspector generation used profile **pc-retail-typed-resource-graph-inspection-v2** and output **resource-graph-report-v2.json**. It followed GenesysObject, ConvexHull and GraphicsSpec, but stopped at other data-resource types. Those v2 reports are useful historical evidence, not the complete generic dependency closure.
 
-Read-only command template for the exact Supra pair used to create the previous v1 report:
+The current inspector emits profile **pc-retail-typed-resource-graph-inspection-v3** and defaults to **resource-graph-report-v3.json**. It follows imports from every locally resolved resource type except GenesysType (0x014), which remains separately classified as schema metadata. Missing imports are reported with owner type and stream; they are not automatically treated as missing assets because the target may live in another game BNDL.
+
+Read-only command template for the exact source HI/LO pair:
 
 ~~~powershell
 $env:PYTHONPATH = (Join-Path $PWD "src")
-.\.venv\Scripts\python.exe .\research\inspect_resource_graph.py --hi "<exact Supra 122682 HI BNDL path>" --lo "<exact Supra 122682 LO BNDL path>" --source-vehicle-id 122682 --output ".\supra-resource-graph-report-v2.json"
+.\.venv\Scripts\python.exe .\research\inspect_resource_graph.py --hi "<exact source HI BNDL path>" --lo "<exact source LO BNDL path>" --source-vehicle-id 122682 --output ".\supra-resource-graph-report-v3.json"
 ~~~
 
-Repeat with source ID 435169 and the exact GT-R source HI/LO pair to compare a second layout. The tool opens the input bundles and writes only the JSON report; it does not rewrite either input BNDL. The paths must be the same source vehicle bundles used for the previous comparison, not an ADDON output or a donor substitution.
-
+Repeat with source ID 435169 and the exact GT-R source HI/LO pair. The tool opens the input bundles and writes only the JSON report; it does not rewrite either input BNDL. Keep the v1/v2 reports as historical evidence and do not overwrite or relabel them.
 
 ## 15. Final CI verification for report v2
 
@@ -298,3 +299,61 @@ Commits:
 - GitHub Actions run **52291050169**: success; **117 tests**. Both the recursive GraphicsSpec/ConvexHull test and the duplicate ResourceID across stream 0/2 with mixed target type test passed.
 
 The new test demonstrates that two local entries sharing one ResourceID but appearing in streams 0 and 2 are both kept in the discovered node list, and the importing edge is explicitly flagged as ambiguous across target types. This is an important safeguard: do not collapse entries solely by ResourceID or infer a single runtime target from an arbitrary match.
+
+
+## 17. Generic all-type BNDL import closure — implemented and CI-verified
+
+The v3 inspector removes the previous NODE_TYPES traversal allowlist. It now follows every locally resolved BNDL resource import, regardless of the target resource type, and stops only at GenesysType (0x014), which remains schema metadata rather than vehicle payload.
+
+This change matters because the GT-R/Supra data shows real dependencies behind non-Object resource types. A generic compiler cannot assume every data branch is a GenesysObject, ConvexHull or GraphicsSpec. For every edge it continues to preserve full ResourceID, target types and streams; when the target is missing from the current HI/LO pair, the report records the owner resource type and stream and whether a match exists in the opposite variant.
+
+Synthetic regression test:
+- GraphicsSpec → resource type 0x051 → resource type 0x0B0 → resource type 0x060.
+- All three non-GenesysType targets must appear as graph nodes and both nested edges must be followed.
+- GenesysType schema metadata must remain outside the data graph.
+
+Commits:
+- Inspector: **bce10bf38bbabca4c58ca1b994c92cbe641f2a53**
+- Test and v3 profile assertion: **ba629da721450e3303ecaca0635e4e3dc515fbf1**
+- GitHub Actions run **52293887252**: success; **120 tests** executed. Both the earlier GraphicsSpec/ConvexHull recursive test and the new arbitrary-data-type chain test passed.
+
+The first run briefly failed because one earlier regression still asserted profile v2; the assertion was updated to v3 and the final run passed. This milestone changes only the read-only research inspector and synthetic tests. It does not change retarget.py, classify ownership, allocate IDs, or write any BNDL.
+
+## 18. GT-R 435169 ResourceGraph v2 real-input findings (historical partial graph)
+
+A real-input v2 report for GT-R 435169 was available in the working artifacts and has been analysed. It predates the new v3 all-data-type closure, so use it as an intermediate snapshot, not as the final generic graph.
+
+Per HI and LO:
+- 84 discovered entries: 78 GenesysObject (0x015), 5 ConvexHull (0x303), 1 GraphicsSpec (0x106);
+- 258 data edges, 148 imports not found in the supplied HI/LO pair, and 916 schema-metadata edges;
+- 78 nodes with a schema-declared own-identity GCID matching ResourceID.low32;
+- 3 nodes without incoming references observed within that bundle pair.
+
+The GraphicsSpec root has 95 imports in each variant:
+- 72 targets are not present in the supplied HI/LO pair (not proof that the assets are absent from the game; they may be global/shared BNDL dependencies);
+- 19 resolve locally to non-GenesysObject data types: 17 × 0x051, 1 × 0x0B2, and 1 × 0x060;
+- 4 resolve locally to GenesysObject (0x015).
+
+Across the full v2 graph edge census, additional local non-Object imports include 2 × type 0x0B0. The v3 inspector will now recursively follow these and any further locally resolved data types instead of stopping at the first non-allowlisted type.
+
+HI/LO comparison after normalizing the paired GraphicsSpec root identity:
+- the set of discovered ResourceIDs is the same;
+- 7 GenesysObject resources change stream placement between HI and LO;
+- 18 logical GraphicsSpec imports differ between variants: 17 type 0x051 targets and 1 type 0x060 target;
+- therefore the variants share most graph identities, but they are not interchangeable. The writer must preserve per-variant stream placement and per-variant GraphicsSpec references.
+
+The 148 pair-local unresolved imports are owned by these source schemas:
+- 72 from the GraphicsSpec root (type 0x106);
+- 33 from Genesys.Gen.Sequence;
+- 33 from Genesys.Gen.Corona;
+- 8 from Genesys.Gen.VehicleVfxBehaviour;
+- 2 from Genesys.Gen.Light_ProjectedTexture.
+
+Do not label those as missing mandatory assets until a global BNDL import-catalog scan has checked whether they resolve elsewhere. Likewise, the 78 GCID matches and the small count of pair-local external owners are identity/reference evidence, not automatic ownership authorization.
+
+Historical report files were retained locally:
+- raw v2 JSON SHA-256: 55685ee7aba27d26ab8cb5d2120e59540755f9ba936511c4ae8c29cf41ce7482;
+- root-normalized v2 JSON SHA-256: a6be8afaf73d2d8bb616e03a4f5a26daa63a9e2a12bcfa5847fa94e320927803;
+- normalized ZIP SHA-256: a6b605f16fddba982a4d06b44597c21bb86ce0ea48a31ebb338b4cec768df3dd.
+
+Next real-input validation is to run the new v3 inspector on the same GT-R source pair and then on Supra 122682, preserving both old report files for direct comparison. The v3 result should expose any imports nested behind 0x051/0x0B0/0x0B2/0x060 and give their type/stream/import-count details. Global ownership classification remains a separate step.
