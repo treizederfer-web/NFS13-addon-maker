@@ -75,10 +75,22 @@ class IdentityProfileComparisonTests(unittest.TestCase):
             "Genesys.Gen.VehicleComponent",
             source,
         )
-        # Add a second own identity that is well outside the old +0x100 window.
+        # A +9 own identity is inside the old GCID rewrite window but is not
+        # one of the fixed ResourceID deltas in the legacy V4 ID map.
         for variant in ("HI", "LO"):
             obj = nested["variants"][variant]["objects"][0]
-            second = {
+            inside_unmapped = {
+                **obj["unique_id_fields"][0],
+                "resource_id": "0x01000000000003F1",
+                "value": source + 9,
+            }
+            nested["variants"][variant]["objects"].append({
+                **obj,
+                "resource_id": "0x01000000000003F1",
+                "root_schema": "Genesys.Gen.SuspensionWheel",
+                "unique_id_fields": [inside_unmapped],
+            })
+            outside = {
                 **obj["unique_id_fields"][0],
                 "resource_id": "0x0100000000005000",
                 "value": 0x5000,
@@ -87,14 +99,20 @@ class IdentityProfileComparisonTests(unittest.TestCase):
                 **obj,
                 "resource_id": "0x0100000000005000",
                 "root_schema": "Genesys.Gen.VehiclePaint",
-                "unique_id_fields": [second],
+                "unique_id_fields": [outside],
             })
 
         result = compare_reports([nested])
         hi = result["vehicles"][0]["variants"]["HI"]
-        self.assertEqual(hi["own_identity_entries"], 2)
-        self.assertEqual(hi["inside_legacy_source_plus_0x100_window"], 1)
+        self.assertEqual(hi["own_identity_entries"], 3)
+        self.assertEqual(hi["inside_legacy_source_plus_0x100_window"], 2)
         self.assertEqual(hi["outside_legacy_source_plus_0x100_window"], 1)
+        self.assertEqual(hi["inside_window_at_legacy_resource_map_deltas"], 1)
+        self.assertEqual(hi["inside_window_outside_legacy_resource_map_deltas"], 1)
+        self.assertEqual(
+            hi["inside_window_own_identity_not_in_fixed_delta_set"][0]["source_delta"],
+            9,
+        )
         self.assertIn("Genesys.Gen.VehiclePaint", hi["by_schema"])
         self.assertFalse(result["write_performed"])
 
