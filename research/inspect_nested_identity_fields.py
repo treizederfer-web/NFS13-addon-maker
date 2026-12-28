@@ -59,6 +59,71 @@ def _schema_name(schema: TypeSchema) -> str:
     return schema.name or f"schema_{schema.schema_id:08X}"
 
 
+def _build_bundle_reference_indexes(
+    bundle: Bundle,
+    type_db: TypeDatabase,
+) -> tuple[dict[int, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
+    """Index all local resource low32 IDs and root object GameChangerIDs.
+
+    This is deliberately an inventory lookup, not an ownership decision.
+    Resource-ID matches and GameChangerID matches are reported separately.
+    """
+    resource_ids: dict[int, list[dict[str, Any]]] = {}
+    gamechanger_ids: dict[int, list[dict[str, Any]]] = {}
+
+    for resource in bundle.resources:
+        low = resource.resource_id & 0xFFFFFFFF
+        schema_name = None
+        if resource.type_id == TYPE_OBJECT:
+            schema = object_schema(resource, type_db, bundle.endian)
+            if schema is not None:
+                schema_name = _schema_name(schema)
+
+        entry = {
+            "resource_id": f"0x{resource.resource_id:016X}",
+            "resource_low32": f"0x{low:08X}",
+            "type_id": f"0x{resource.type_id:X}",
+            "stream": resource.stream,
+            "schema": schema_name,
+        }
+        resource_ids.setdefault(low, []).append(entry)
+
+        if resource.type_id != TYPE_OBJECT or schema_name is None:
+            continue
+
+        schema = object_schema(resource, type_db, bundle.endian)
+        if schema is None:
+            continue
+        data = resource.chunks[0]
+        for field in type_db.all_fields(schema):
+            # 0x655D3F5F is the schema name hash for CgsCore.GameChangerID.
+            if (
+                field.type_id != UNIQUE_ID_TYPE
+                or field.name_hash != 0x655D3F5F
+                or field.storage_ops
+                or field.size != 4
+                or field.offset < 0
+                or field.offset + 4 > schema.size
+                or field.offset + 4 > len(data)
+            ):
+                continue
+            value = _read_uint(
+                data, field.offset, 4, bundle.endian,
+                f"{schema_name}.GameChangerID",
+            )
+            if value == 0:
+                continue
+            gamechanger_ids.setdefault(value, []).append({
+                **entry,
+                "field_index": field.index,
+                "field_hash": f"0x{field.name_hash:08X}",
+                "field_offset": f"0x{field.offset:X}",
+                "gamechanger_id": value,
+            })
+
+    return resource_ids, gamechanger_ids
+
+
 def _resolve_count(
     type_db: TypeDatabase,
     parent_schema: TypeSchema,
@@ -578,6 +643,10 @@ def _inspect_variant(
             "unsupported_nested_members": unsupported_members,
         })
 
+    bundle_resource_lows, bundle_gamechanger_ids = _build_bundle_reference_indexes(
+        bundle, type_db
+    )
+
     graph_lows: dict[int, list[str]] = {}
     for resource in objects:
         schema = object_schema(resource, type_db, bundle.endian)
@@ -590,6 +659,12 @@ def _inspect_variant(
         value = item["value"]
         targets = graph_lows.get(value, [])
         item["matches_graph_resource_low32"] = targets
+        item["matches_bundle_resource_low32"] = (
+            bundle_resource_lows.get(value, []) if value else []
+        )
+        item["matches_bundle_object_gamechanger_id"] = (
+            bundle_gamechanger_ids.get(value, []) if value else []
+        )
         item["matches_own_resource_id"] = (
             value == item["resource_low32"]
         )
@@ -620,6 +695,32 @@ def _inspect_variant(
                 1 for item in all_unique_ids
                 if len(item["schema_path"]) > 1 and not item["matches_graph_resource_low32"]
             ),
+            "unique_id_instances_matching_bundle_resource_ids": sum(
+                1 for item in all_unique_ids
+                if item["matches_bundle_resource_low32"]
+            ),
+            "unique_id_instances_matching_bundle_object_gamechanger_ids": sum(
+                1 for item in all_unique_ids
+                if item["matches_bundle_object_gamechanger_id"]
+            ),
+            "embedded_ids_matching_bundle_resource_ids": sum(
+                1 for item in all_unique_ids
+                if len(item["schema_path"]) > 1 and item["matches_bundle_resource_low32"]
+            ),
+            "embedded_ids_matching_bundle_object_gamechanger_ids": sum(
+                1 for item in all_unique_ids
+                if len(item["schema_path"]) > 1 and item["matches_bundle_object_gamechanger_id"]
+            ),
+            "array_elements_matching_bundle_resource_ids": sum(
+                1 for item in all_unique_ids
+                if item["array_index"] is not None and item["matches_bundle_resource_low32"]
+            ),
+            "array_elements_matching_bundle_object_gamechanger_ids": sum(
+                1 for item in all_unique_ids
+                if item["array_index"] is not None and item["matches_bundle_object_gamechanger_id"]
+            ),
+            "bundle_resource_low32_keys": len(bundle_resource_lows),
+            "bundle_object_gamechanger_id_keys": len(bundle_gamechanger_ids),
             "unique_id_array_element_instances": sum(
                 1 for item in all_unique_ids if item["array_index"] is not None
             ),
@@ -704,7 +805,7 @@ def inspect_pair(
     hi_report = _inspect_variant("HI", hi, type_db, source_id)
     lo_report = _inspect_variant("LO", lo, type_db, source_id)
     return {
-        "profile": "pc-retail-nested-unique-id-inspection-v2",
+        "profile": "pc-retail-nested-unique-id-inspection-v3",
         "source_vehicle_id": source_id,
         "read_only": True,
         "write_performed": False,
@@ -713,7 +814,10 @@ def inspect_pair(
             "and 32-bit UniqueId scalar/array values. UniqueId arrays are read only "
             "when the schema count, pointer slot, and chunk bounds validate. Other "
             "storage paths and import-backed arrays are reported rather than guessed. "
-            "Matching values are evidence, not automatic authorization to rewrite them."
+            "Matching values are evidence, not automatic authorization to rewrite them. "
+            "The report additionally compares every value against all resource low32 "
+            "IDs and root GameChangerID fields in each supplied BNDL; this does not "
+            "resolve references located only in other bundles."
         ),
         "variants": {"HI": hi_report, "LO": lo_report},
         "hi_lo_comparison": _compare(hi_report, lo_report),
@@ -746,6 +850,8 @@ def main() -> int:
                 f"UniqueId_fields={summary['unique_id_field_instances']} "
                 f"resource_own_IDs={summary['resource_own_id_matches']} "
                 f"embedded_IDs={summary['embedded_unique_id_fields']} "
+                f"bundleResourceMatches={summary['unique_id_instances_matching_bundle_resource_ids']} "
+                f"bundleGameChangerMatches={summary['unique_id_instances_matching_bundle_object_gamechanger_ids']} "
                 f"unsupported={summary['unsupported_nested_members']}"
             )
         comparison = report["hi_lo_comparison"]
