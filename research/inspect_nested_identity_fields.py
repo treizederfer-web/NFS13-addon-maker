@@ -23,7 +23,6 @@ from nfs13_addon_maker.genesys import (
     TYPE_OBJECT,
     UNIQUE_ID_TYPE,
     VALUE_TYPE_ARRAY,
-    VALUE_TYPE_OFFSET,
     VALUE_TYPE_POINTER,
     TypeDatabase,
     TypeSchema,
@@ -174,9 +173,9 @@ def _nested_bases(
 
         pointer_elements = ops[-1] == VALUE_TYPE_POINTER
         stride = 4 if pointer_elements else field.size
-        if not pointer_elements and field.size != child_schema.size:
+        if field.size != child_schema.size:
             return [], external, [
-                f"{label}: array element size {field.size:#x} != schema size "
+                f"{label}: declared array element size {field.size:#x} != schema size "
                 f"{child_schema.size:#x}"
             ]
         array_end = array_base + count * stride
@@ -385,7 +384,6 @@ def _discover_objects(
 def _inspect_variant(
     variant: str,
     bundle: Bundle,
-    other_bundle: Bundle,
     type_db: TypeDatabase,
     source_id: int,
 ) -> dict[str, Any]:
@@ -562,8 +560,8 @@ def inspect_pair(
     if not 0 < source_id <= 0xFFFFFFFF:
         raise BundleError("source vehicle ID must be a positive uint32")
     type_db = TypeDatabase(bundles)
-    hi_report = _inspect_variant("HI", hi, lo, type_db, source_id)
-    lo_report = _inspect_variant("LO", lo, hi, type_db, source_id)
+    hi_report = _inspect_variant("HI", hi, type_db, source_id)
+    lo_report = _inspect_variant("LO", lo, type_db, source_id)
     return {
         "profile": "pc-retail-nested-unique-id-inspection-v1",
         "source_vehicle_id": source_id,
