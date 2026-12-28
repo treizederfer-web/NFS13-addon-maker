@@ -5,6 +5,24 @@ from nfs13_addon_maker.performance import VehicleConfigurationSpec, VehiclePerfo
 
 
 class ManifestTests(unittest.TestCase):
+    def test_vehicle_id_accepts_signed_easy_drive_maximum(self):
+        manifest = build_addon_manifest(
+            vehicle_id=0x7FFFFFFF,
+            donor_vehicle_id=435169,
+            manufacturer_id=126418,
+            model="Signed Maximum",
+        )
+        self.assertEqual(manifest["vehicleId"], 0x7FFFFFFF)
+
+    def test_vehicle_id_rejects_values_above_signed_easy_drive_maximum(self):
+        with self.assertRaisesRegex(ValueError, "signed 32-bit maximum"):
+            build_addon_manifest(
+                vehicle_id=0x80000000,
+                donor_vehicle_id=435169,
+                manufacturer_id=126418,
+                model="Out of Range",
+            )
+
     def test_native_manufacturer_omits_custom_name_and_manual_stats(self):
         manifest = build_addon_manifest(
             vehicle_id=2000000033,
