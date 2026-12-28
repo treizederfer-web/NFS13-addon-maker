@@ -487,3 +487,46 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
         )
         self.assertTrue(comparison["same_resource_id_set_after_root_normalization"])
         self.assertTrue(comparison["same_data_edge_set_after_root_normalization"])
+
+
+    def test_hi_lo_comparison_separates_logical_edges_from_stream_placement(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+
+        handling_id = NS_OBJECT | (SOURCE_ID + 23)
+        engine_id = 0x010000000000BEEF
+        if not any(resource.resource_id == handling_id for resource in hi.resources):
+            hi.resources.extend([
+                make_object(handling_id, 0x2834, 0x40, 0x0C, SOURCE_ID + 23, [(0x28, engine_id)]),
+                make_object(engine_id, 0x27D6, 0xF0, 0xEC, SOURCE_ID + 28),
+            ])
+
+        lo_engine = next(resource for resource in lo.resources if resource.resource_id == engine_id)
+        hi_engine = next(resource for resource in hi.resources if resource.resource_id == engine_id)
+        hi_engine.stream = 0
+        lo_engine.stream = 2
+
+        for bundle in (hi, lo):
+            graphics_root = next(
+                resource for resource in bundle.resources
+                if resource.type_id == TYPE_GRAPHICS_SPEC
+                and (resource.resource_id & 0xFFFFFFFF) == SOURCE_ID
+            )
+            TypedResourceGraphWalkTests._append_import(
+                graphics_root, 0x010000000000FFFF, 0x28
+            )
+
+        report = inspect_pair(hi, lo, SOURCE_ID)
+        comparison = report["hi_lo_comparison"]
+        self.assertTrue(comparison["same_logical_data_edge_set_after_root_normalization"])
+        self.assertFalse(comparison["same_stream_aware_data_edge_set_after_root_normalization"])
+        self.assertFalse(comparison["same_node_stream_placement_after_root_normalization"])
+        self.assertIn(
+            {
+                "resource_id": f"0x{engine_id:016X}",
+                "type_id": "0x015",
+                "HI_streams": [0],
+                "LO_streams": [2],
+            },
+            comparison["stream_placement_differences_after_root_normalization"],
+        )
