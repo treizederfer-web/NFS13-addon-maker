@@ -1,7 +1,8 @@
 import struct
 import unittest
+from types import SimpleNamespace
 
-from nfs13_addon_maker.bndl import Resource
+from nfs13_addon_maker.bndl import BundleError, Resource
 from nfs13_addon_maker.cli import build_parser
 from nfs13_addon_maker.genesys import FieldSchema, TypeDatabase, TypeSchema, TYPE_OBJECT
 from nfs13_addon_maker.manifest import build_addon_manifest
@@ -15,6 +16,8 @@ from nfs13_addon_maker.performance import (
     HASH_PHYSICAL_DEFINITION, HASH_RIGID_BODIES, HASH_RIGID_BODIES_COUNT,
     HASH_MAIN_RIGID_BODY_INDEX, HASH_RIGID_BODY_MASS, SCHEMA_RACE_PHYSICAL,
     _locate_handling_nodes, SCHEMA_HANDLING, SCHEMA_ENGINE, SCHEMA_AERO, SCHEMA_POWER_CURVE,
+    _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
+    write_custom_performance, HASH_POINT_XY,
 )
 
 
@@ -205,6 +208,240 @@ class PerformanceModelTests(unittest.TestCase):
                 manufacturer_id=126418, model="Skyline 2027",
                 display_stats={"powerHp": 405},
             )
+
+
+    def test_inline_tangent_xy_is_resolved_from_nested_genesys_schema(self):
+        nested_id = 0x0100000000009100
+        xy = FieldSchema(0x530A6D87, 0, 0, HASH_POINT_XY, 8, 0x0C, 1, 4, 0, 0)
+        nested = TypeSchema(nested_id, 0x9100, "Point2D", 7, 0x18, 2, 0, [xy])
+        db = TypeDatabase([])
+        db.schemas[nested_id] = nested
+        db.schemas_by_schema_id[nested.schema_id] = nested
+
+        parent_field = FieldSchema(nested_id, 0, 0, 0x12345678, 0x18, 0x20, 1, 4, 0, 0)
+        resolved_schema, resolved_xy = _resolve_inline_xy(db, parent_field, "TangentIn")
+
+        self.assertIs(resolved_schema, nested)
+        self.assertEqual(resolved_xy.offset, 0x0C)
+        self.assertEqual(resolved_xy.size, 8)
+
+    def test_inline_tangent_xy_rejects_pointer_and_unresolved_layouts(self):
+        nested_id = 0x0100000000009101
+        nested = TypeSchema(nested_id, 0x9101, "Point2D", 7, 0x18, 2, 0, [
+            FieldSchema(0x530A6D87, 0, 0, HASH_POINT_XY, 8, 0x0C, 1, 4, 0, 0),
+        ])
+        db = TypeDatabase([])
+        db.schemas[nested_id] = nested
+        pointer_field = FieldSchema(nested_id, 0, 0, 0x12345678, 4, 0x20, 1, 4, 0x01, 0)
+        with self.assertRaisesRegex(BundleError, "pointer field"):
+            _resolve_inline_xy(db, pointer_field, "TangentIn")
+
+        unresolved = FieldSchema(0xDEADBEEF, 0, 0, 0x12345678, 0x18, 0x20, 1, 4, 0, 0)
+        with self.assertRaisesRegex(BundleError, "schema is missing"):
+            _resolve_inline_xy(db, unresolved, "TangentOut")
+
+    def test_torque_resampling_preserves_count_and_peak_anchors(self):
+        knots = build_torque_knots(self.spec)
+        for count in (3, 4, 5, 8):
+            positions = _torque_sample_positions(knots, count)
+            self.assertEqual(len(positions), count)
+            self.assertAlmostEqual(positions[0], knots[0].rpm)
+            self.assertAlmostEqual(positions[-1], knots[-1].rpm)
+            self.assertIn(knots[1].rpm, positions)
+
+    def test_hermite_evaluator_matches_requested_torque_and_power_anchors(self):
+        knots = build_torque_knots(self.spec)
+        peak_torque, peak_slope = _hermite_value_and_slope(knots, self.spec.peak_torque_rpm)
+        at_peak_power, _ = _hermite_value_and_slope(knots, self.spec.peak_power_rpm)
+        self.assertAlmostEqual(peak_torque, self.spec.peak_torque_nm, places=5)
+        self.assertAlmostEqual(peak_slope, 0.0, places=6)
+        expected_torque = self.spec.power_hp * 7127.0 / self.spec.peak_power_rpm
+        self.assertAlmostEqual(at_peak_power, expected_torque, places=4)
+
+    def test_dynamic_writer_uses_inspected_offsets_without_donor_fingerprint(self):
+        spec = self.spec
+        knots = build_torque_knots(spec)
+        handle_resources = {}
+        physical_resources = {}
+        identities = {}
+        variants = {}
+
+        for variant_index, variant in enumerate(("HI", "LO")):
+            handle = Resource(
+                resource_id=0x010000000006A3F8 + variant_index,
+                type_id=TYPE_OBJECT,
+                stream=0, flags=0, padding=0, import_offset=0, import_count=0,
+                uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+                chunks=[bytes(0x300), b"", b"", b""],
+                stored_chunks=[None, None, None, None],
+            )
+            physical = Resource(
+                resource_id=0x010000000006A3E5 + variant_index,
+                type_id=TYPE_OBJECT,
+                stream=0, flags=0, padding=0, import_offset=0, import_count=0,
+                uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+                chunks=[bytes(0x100), b"", b"", b""],
+                stored_chunks=[None, None, None, None],
+            )
+            handle_data = bytearray(handle.chunks[0])
+            scalar_offsets = {
+                "redline_rpm": 0x10,
+                "peak_torque_rpm": 0x14,
+                "start_torque_nm": 0x18,
+                "redline_torque_nm": 0x1C,
+                "peak_torque_nm": 0x20,
+            }
+            for offset, value in zip(scalar_offsets.values(), (7000, 3200, 350, 550, 612)):
+                struct.pack_into("<f", handle_data, offset, float(value))
+
+            point_records = []
+            for index, (xy, tangent_in, tangent_out) in enumerate(((0x40, 0x80, 0xA0), (0x50, 0x90, 0xB0), (0x60, 0xA0, 0xC0))):
+                point_records.append({
+                    "index": index,
+                    "parent_xy_offset": f"0x{xy:X}",
+                    "tangent_in_xy_offset": f"0x{tangent_in:X}",
+                    "tangent_out_xy_offset": f"0x{tangent_out:X}",
+                })
+            struct.pack_into("<f", handle_data, 0xD0, 150.0)
+            struct.pack_into("<f", handle_data, 0xD4, 165.0)
+            struct.pack_into("<f", handle_data, 0xE0, 3.0)
+            struct.pack_into("<f", handle_data, 0xE4, 3.2)
+            handle.set_chunk(0, bytes(handle_data))
+
+            physical_data = bytearray(physical.chunks[0])
+            struct.pack_into("<f", physical_data, 0x20, 1500.0)
+            struct.pack_into("<f", physical_data, 0x24, 100.0)
+            physical.set_chunk(0, bytes(physical_data))
+
+            identities[variant] = SimpleNamespace(
+                handling_resource=handle,
+                physical_definition=physical,
+            )
+            handle_resources[variant] = handle
+            physical_resources[variant] = physical
+            variants[variant] = {
+                "write_ready": True,
+                "write_blockers": [],
+                "handling_resource_id": f"0x{handle.resource_id:016X}",
+                "physical_resource_id": f"0x{physical.resource_id:016X}",
+                "power_curve_scalars": {
+                    key: {"offset": f"0x{offset:X}"}
+                    for key, offset in scalar_offsets.items()
+                },
+                "torque_curve_count": 3,
+                "torque_points_raw": point_records,
+                "aerodynamic": {
+                    "design_top_speed_mph": 150.0,
+                    "boost_top_speed_mph": 165.0,
+                    "design_field_offset": "0xD0",
+                    "boost_field_offset": "0xD4",
+                },
+                "gearboxes": [
+                    {"final_drive": 3.0, "final_drive_offset": "0xE0"},
+                    {"final_drive": 3.2, "final_drive_offset": "0xE4"},
+                ],
+                "physical_mass_layout": {
+                    "total_mass_kg": 1600.0,
+                    "rigid_bodies": [
+                        {"index": 0, "base": "0x0", "mass_offset": "0x20", "mass_kg": 1500.0},
+                        {"index": 1, "base": "0x0", "mass_offset": "0x24", "mass_kg": 100.0},
+                    ],
+                },
+            }
+
+        layout = {
+            "profile": "synthetic-layout-without-donor-fingerprint",
+            "source_vehicle_id": 435169,
+            "write_ready": True,
+            "write_blockers": [],
+            "variants": variants,
+        }
+        report = write_custom_performance(
+            SimpleNamespace(endian="<"),
+            SimpleNamespace(endian="<"),
+            spec,
+            layout,
+            identities,
+        )
+
+        self.assertEqual(report["status"], "written_in_memory_readback_verified")
+        self.assertFalse(report["donor_fingerprint_required"])
+        self.assertTrue(report["mode_independent"])
+        for variant in ("HI", "LO"):
+            handle_data = handle_resources[variant].chunks[0]
+            physical_data = physical_resources[variant].chunks[0]
+            self.assertAlmostEqual(
+                struct.unpack_from("<f", handle_data, 0x14)[0],
+                float(spec.peak_torque_rpm),
+            )
+            self.assertAlmostEqual(
+                struct.unpack_from("<2f", handle_data, 0x50),
+                (float(spec.peak_torque_rpm), float(spec.peak_torque_nm)),
+                places=3,
+            )
+            self.assertAlmostEqual(
+                struct.unpack_from("<f", physical_data, 0x20)[0]
+                + struct.unpack_from("<f", physical_data, 0x24)[0],
+                spec.mass_kg,
+                delta=0.02,
+            )
+
+    def test_dynamic_writer_rejects_ambiguous_layout_without_mutating_sources(self):
+        spec = self.spec
+        handle = Resource(
+            0x010000000006A3F8, TYPE_OBJECT, 0, 0, 0, 0, 0,
+            [0, 0, 0, 0], [0, 0, 0, 0],
+            [bytes(0x100), b"", b"", b""], [None, None, None, None],
+        )
+        physical = Resource(
+            0x010000000006A3E5, TYPE_OBJECT, 0, 0, 0, 0, 0,
+            [0, 0, 0, 0], [0, 0, 0, 0],
+            [bytes(0x100), b"", b"", b""], [None, None, None, None],
+        )
+        before_handle = handle.chunks[0]
+        before_physical = physical.chunks[0]
+        identity = SimpleNamespace(handling_resource=handle, physical_definition=physical)
+        variants = {}
+        for variant in ("HI", "LO"):
+            variants[variant] = {
+                "write_ready": True,
+                "write_blockers": [],
+                "handling_resource_id": f"0x{handle.resource_id:016X}",
+                "physical_resource_id": f"0x{physical.resource_id:016X}",
+                "power_curve_scalars": {
+                    "redline_rpm": {"offset": "0x10"},
+                    "peak_torque_rpm": {"offset": "0x14"},
+                    "start_torque_nm": {"offset": "0x18"},
+                    "redline_torque_nm": {"offset": "0x1C"},
+                    "peak_torque_nm": {"offset": "0x20"},
+                },
+                "torque_curve_count": 3,
+                "torque_points_raw": [
+                    {"index": i, "parent_xy_offset": "0x30", "tangent_in_xy_offset": "0x40", "tangent_out_xy_offset": "0x50"}
+                    for i in range(3)
+                ],
+                "aerodynamic": {
+                    "design_top_speed_mph": 150.0, "boost_top_speed_mph": 160.0,
+                    "design_field_offset": "0x60", "boost_field_offset": "0x64",
+                },
+                "gearboxes": [{"final_drive": 3.0, "final_drive_offset": "0x68"}],
+                "physical_mass_layout": {
+                    "total_mass_kg": 1600.0,
+                    "rigid_bodies": [{"index": 0, "mass_kg": 1600.0, "mass_offset": "0x20"}],
+                },
+            }
+        variants["LO"]["torque_points_raw"][0]["tangent_in_xy_offset"] = "0xFFFFFF"
+
+        with self.assertRaisesRegex(BundleError, "outside Genesys chunk"):
+            write_custom_performance(
+                SimpleNamespace(endian="<"),
+                SimpleNamespace(endian="<"),
+                spec,
+                {"write_ready": True, "write_blockers": [], "variants": variants},
+                {"HI": identity, "LO": identity},
+            )
+        self.assertEqual(handle.chunks[0], before_handle)
+        self.assertEqual(physical.chunks[0], before_physical)
 
 
 if __name__ == "__main__":
