@@ -54,6 +54,48 @@ def _schema_info(resource: Resource, type_db: TypeDatabase, endian: str) -> dict
     }
 
 
+def _schema_fields(
+    resource: Resource,
+    type_db: TypeDatabase,
+    endian: str,
+) -> list[dict[str, Any]]:
+    schema = object_schema(resource, type_db, endian)
+    if schema is None:
+        return []
+    return [
+        {
+            "field_index": field.index,
+            "field_hash": f"0x{field.name_hash:08X}",
+            "type_id": f"0x{field.type_id:016X}",
+            "offset": f"0x{field.offset:X}",
+            "element_size": f"0x{field.size:X}",
+            "flags": f"0x{field.flags:02X}",
+            "storage_path": field.storage_path,
+            "count": field.count,
+            "count_property_pointer": f"0x{field.count_pointer:X}",
+        }
+        for field in type_db.all_fields(schema)
+    ]
+
+
+def _incoming_reference_index(
+    bundles: dict[str, Bundle],
+) -> dict[str, dict[int, list[dict[str, Any]]]]:
+    result: dict[str, dict[int, list[dict[str, Any]]]] = {
+        variant: {} for variant in bundles
+    }
+    for variant, bundle in bundles.items():
+        for owner in bundle.resources:
+            for imported in owner.imports(bundle.endian):
+                result[variant].setdefault(imported.resource_id, []).append({
+                    "owner_resource_id": f"0x{owner.resource_id:016X}",
+                    "owner_type_id": f"0x{owner.type_id:03X}",
+                    "owner_stream": owner.stream,
+                    "import_offset": f"0x{imported.offset:X}",
+                })
+    return result
+
+
 def _resource_info(
     resource: Resource,
     type_db: TypeDatabase,
@@ -67,9 +109,41 @@ def _resource_info(
         "chunk0_size": len(resource.chunks[0]),
         "import_count": resource.import_count,
         "schema": _schema_info(resource, type_db, owner_bundle.endian),
+        "schema_fields": _schema_fields(resource, type_db, owner_bundle.endian),
         "game_changer_ids": _gcid_fields(resource, type_db, owner_bundle.endian),
         "bundle_variant": owner_variant,
     }
+
+
+def _resource_detail_info(
+    resource: Resource,
+    type_db: TypeDatabase,
+    owner_variant: str,
+    owner_bundle: Bundle,
+    bundles: dict[str, Bundle],
+    incoming_references: dict[str, dict[int, list[dict[str, Any]]]],
+) -> dict[str, Any]:
+    info = _resource_info(resource, type_db, owner_variant, owner_bundle)
+    info["incoming_references"] = {
+        variant: incoming_references[variant].get(resource.resource_id, [])
+        for variant in bundles
+    }
+    if resource.type_id in (TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC):
+        direct_imports: list[dict[str, Any]] = []
+        for imported in resource.imports(owner_bundle.endian):
+            targets: list[dict[str, Any]] = []
+            for matched_variant, matched_bundle in bundles.items():
+                for target in matched_bundle.by_id(imported.resource_id):
+                    targets.append(_resource_info(
+                        target, type_db, matched_variant, matched_bundle
+                    ))
+            direct_imports.append({
+                "offset": f"0x{imported.offset:X}",
+                "resource_id": f"0x{imported.resource_id:016X}",
+                "matches_in_hi_lo": targets,
+            })
+        info["direct_imports"] = direct_imports
+    return info
 
 
 def _select_unique(
@@ -126,6 +200,7 @@ def inspect_pair(hi: Bundle, lo: Bundle, source_id: int | None) -> dict[str, Any
         raise BundleError("source vehicle ID must be a positive uint32")
 
     type_db = TypeDatabase(bundle_list)
+    incoming_references = _incoming_reference_index(bundles)
     result: dict[str, Any] = {
         "profile": "pc-retail-identity-import-inspection-v1",
         "source_vehicle_id": source_id,
@@ -154,8 +229,9 @@ def inspect_pair(hi: Bundle, lo: Bundle, source_id: int | None) -> dict[str, Any
             for matched_variant, matched_bundle in bundles.items():
                 resources = matched_bundle.by_id(imported.resource_id)
                 for resource in resources:
-                    matches.append(_resource_info(
-                        resource, type_db, matched_variant, matched_bundle
+                    matches.append(_resource_detail_info(
+                        resource, type_db, matched_variant, matched_bundle,
+                        bundles, incoming_references
                     ))
             imports_report.append({
                 "import_index": index,
@@ -204,16 +280,23 @@ def inspect_pair(hi: Bundle, lo: Bundle, source_id: int | None) -> dict[str, Any
                         "stream": resource.stream,
                     })
 
-        component_imports = [
-            {
+        component_imports: list[dict[str, Any]] = []
+        for index, item in enumerate(component.imports(bundle.endian)):
+            targets: list[dict[str, Any]] = []
+            for matched_variant, matched_bundle in bundles.items():
+                for resource in matched_bundle.by_id(item.resource_id):
+                    targets.append(_resource_detail_info(
+                        resource, type_db, matched_variant, matched_bundle,
+                        bundles, incoming_references
+                    ))
+            component_imports.append({
                 "index": index,
                 "offset": f"0x{item.offset:X}",
                 "resource_id": f"0x{item.resource_id:016X}",
                 "matches_hi": len(hi.by_id(item.resource_id)),
                 "matches_lo": len(lo.by_id(item.resource_id)),
-            }
-            for index, item in enumerate(component.imports(bundle.endian))
-        ]
+                "matches_in_hi_lo": targets,
+            })
 
         result["variants"][variant] = {
             "bundle_resource_count": len(bundle.resources),
