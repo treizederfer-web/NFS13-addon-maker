@@ -32,6 +32,27 @@ class PerformanceModelTests(unittest.TestCase):
         self.assertEqual(args.gear_count, 6)
         self.assertEqual(args.tire_profile, "series_sport")
 
+    def test_cli_vehicle_configuration_accepts_and_previews_non_default_choices(self):
+        args = build_parser().parse_args([
+            "plan", "--hi", "source_HI.BNDL", "--lo", "source_LO.BNDL",
+            "--vehicle-id", "2000000100", "--vehicle-class", "Sports",
+            "--transmission", "AWD", "--gear-count", "7",
+            "--tire-profile", "hypercar_track",
+        ])
+        configuration = VehicleConfigurationSpec(
+            vehicle_class=args.vehicle_class,
+            transmission=args.transmission,
+            gear_count=args.gear_count,
+            tire_profile=args.tire_profile,
+        )
+        preview = configuration.to_preview_dict()
+        self.assertEqual(preview["vehicleClass"], "Sports")
+        self.assertEqual(preview["transmission"], "AWD")
+        self.assertEqual(preview["gearCount"], 7)
+        self.assertEqual(preview["tireProfile"], "hypercar_track")
+        self.assertEqual(preview["application"], "preview_only")
+        self.assertFalse(preview["bndlApplied"])
+
     def test_vehicle_configuration_defaults_and_is_preview_only(self):
         configuration = VehicleConfigurationSpec()
         configuration.validate()
