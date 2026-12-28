@@ -2,6 +2,7 @@ import struct
 import unittest
 
 from nfs13_addon_maker.bndl import Resource
+from nfs13_addon_maker.cli import build_parser
 from nfs13_addon_maker.genesys import FieldSchema, TypeDatabase, TypeSchema, TYPE_OBJECT
 from nfs13_addon_maker.manifest import build_addon_manifest
 from nfs13_addon_maker.performance import (
@@ -20,6 +21,16 @@ from nfs13_addon_maker.performance import (
 class PerformanceModelTests(unittest.TestCase):
     def setUp(self):
         self.spec = VehiclePerformanceSpec(405, 475, 4000, 6400, 7000, 1740, 270)
+
+    def test_cli_vehicle_configuration_defaults_are_exposed_to_plan(self):
+        args = build_parser().parse_args([
+            "plan", "--hi", "source_HI.BNDL", "--lo", "source_LO.BNDL",
+            "--vehicle-id", "2000000100",
+        ])
+        self.assertEqual(args.vehicle_class, "inherit")
+        self.assertEqual(args.transmission, "RWD")
+        self.assertEqual(args.gear_count, 6)
+        self.assertEqual(args.tire_profile, "series_sport")
 
     def test_vehicle_configuration_defaults_and_is_preview_only(self):
         configuration = VehicleConfigurationSpec()
