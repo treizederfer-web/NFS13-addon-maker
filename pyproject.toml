@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nfs13-addon-maker"
-version = "0.2.0a4"
+version = "0.2.0a5"
 description = "REPLACE-to-ADDON preparation and BND2 retargeting tools for Need for Speed: Most Wanted (2012)."
 readme = "README.md"
 requires-python = ">=3.10"
