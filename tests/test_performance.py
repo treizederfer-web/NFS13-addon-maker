@@ -19,10 +19,61 @@ from nfs13_addon_maker.performance import (
     _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
     write_custom_performance, HASH_POINT_XY, _resolve_torque_curve_bases,
     _validate_torque_curve_field, _validate_nested_struct_field,
+    read_custom_performance_from_layout,
 )
 
 
 class PerformanceModelTests(unittest.TestCase):
+    def test_read_only_performance_fallback_derives_all_seven_ui_fields(self):
+        layout = {
+            "variants": {
+                "HI": {
+                    "power_curve_scalars": {
+                        "redline_rpm": {"value": 7000.0},
+                        "peak_torque_rpm": {"value": 3000.0},
+                        "peak_torque_nm": {"value": 300.0},
+                    },
+                    "torque_points_raw": [
+                        {
+                            "parent_xy_float2": [1000.0, 200.0],
+                            "tangent_in_xy_float2": [1000.0, 0.0],
+                            "tangent_out_xy_float2": [1000.0, 0.0],
+                        },
+                        {
+                            "parent_xy_float2": [3000.0, 300.0],
+                            "tangent_in_xy_float2": [2000.0, 0.0],
+                            "tangent_out_xy_float2": [2000.0, 0.0],
+                        },
+                        {
+                            "parent_xy_float2": [7000.0, 200.0],
+                            "tangent_in_xy_float2": [4000.0, 0.0],
+                            "tangent_out_xy_float2": [4000.0, 0.0],
+                        },
+                    ],
+                    "physical_mass_layout": {"total_mass_kg": 1650.0},
+                    "aerodynamic": {
+                        "design_top_speed_mph": 200.0,
+                        "boost_top_speed_mph": 230.0,
+                    },
+                }
+            }
+        }
+
+        values = read_custom_performance_from_layout(layout, variant="HI")
+
+        self.assertEqual(values["peak_torque_nm"], 300.0)
+        self.assertEqual(values["peak_torque_rpm"], 3000)
+        self.assertEqual(values["redline_rpm"], 7000)
+        self.assertEqual(values["mass_kg"], 1650.0)
+        self.assertEqual(values["top_speed_kmh"], 321.9)
+        self.assertGreater(values["power_hp"], 0)
+        self.assertGreaterEqual(values["peak_power_rpm"], 3000)
+        self.assertLessEqual(values["peak_power_rpm"], 7000)
+
+    def test_read_only_performance_fallback_rejects_missing_hi_values(self):
+        with self.assertRaisesRegex(BundleError, "has no LO variant"):
+            read_custom_performance_from_layout({"variants": {}}, variant="LO")
+
     def test_torque_point_resolver_follows_pointer_array_of_pointers(self):
         data = bytearray(0x200)
         field = FieldSchema(0, 0, 0, 1, 0x20, 0, 1, 4, 0x19, 0)
