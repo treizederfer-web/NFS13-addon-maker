@@ -553,13 +553,16 @@ def _read_inline_float2_field(
     position = parent_base + field.offset
     if field.storage_ops == (VALUE_TYPE_ARRAY,):
         count_field = type_db.resolve_array_count_field(parent_schema, field)
-        count = _read_uint(
-            data,
-            parent_base + count_field.offset,
-            count_field.size,
-            endian,
-            label + " array count",
-        )
+        count_formats = {1: "B", 2: "H", 4: "I"}
+        count_format = count_formats.get(count_field.size)
+        count_offset = parent_base + count_field.offset
+        if (
+            count_format is None
+            or count_offset < 0
+            or count_offset + count_field.size > len(data)
+        ):
+            raise BundleError(f"{label}: array count field is outside chunk 0 or has an invalid width")
+        count = struct.unpack_from(endian + count_format, data, count_offset)[0]
         if count != 2:
             raise BundleError(f"{label}: expected exactly two float32 elements, found {count}")
     if position < 0 or position + total_size > len(data):
