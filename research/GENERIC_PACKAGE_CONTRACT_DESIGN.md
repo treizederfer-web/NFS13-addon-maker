@@ -261,3 +261,17 @@ The existing `supra-resource-graph-report.json` was re-read after widening the w
 The previous walker recorded the GraphicsSpec node and its import_count but did not enumerate those 95 imports because it only followed TYPE_OBJECT. Therefore the old 57-node graph is not a complete graphics dependency closure. The newly widened read-only walker is expected to expose these edges and any additional recognized data-node targets they lead to; exact additional node/edge/unresolved counts require running the new script on the actual source HI/LO BNDLs.
 
 This is a high-priority real-input validation, but it does not yet establish that all 95 imports are vehicle-owned. GraphicsSpec dependencies may include shared schema/material/texture/graphics resources or unsupported types. Every type and edge needs classification, plus global incoming-reference and schema/runtime evidence before the retargeter can copy or rewrite it.
+
+
+## 14. Report profile versioning and real-input command
+
+The expanded inspector now emits profile `pc-retail-typed-resource-graph-inspection-v2` and defaults to `resource-graph-report-v2.json`. This prevents the pre-expansion reports from being mistaken for the new traversal output and avoids overwriting the old v1 report by default.
+
+Read-only command template for the exact Supra pair used to create the previous v1 report:
+
+~~~powershell
+$env:PYTHONPATH = (Join-Path $PWD "src")
+.\.venv\Scripts\python.exe .\research\inspect_resource_graph.py --hi "<exact Supra 122682 HI BNDL path>" --lo "<exact Supra 122682 LO BNDL path>" --source-vehicle-id 122682 --output ".\supra-resource-graph-report-v2.json"
+~~~
+
+Repeat with source ID 435169 and the exact GT-R source HI/LO pair to compare a second layout. The tool opens the input bundles and writes only the JSON report; it does not rewrite either input BNDL. The paths must be the same source vehicle bundles used for the previous comparison, not an ADDON output or a donor substitution.
