@@ -15,6 +15,7 @@ from nfs13_addon_maker.retarget import (
     verify_retargeted_bundle,
 )
 from nfs13_addon_maker.performance import resolve_performance_resources
+from nfs13_addon_maker.resource_types import RESOURCE_TYPE_NAMES, resource_type_name
 from research.inspect_resource_graph import inspect_pair
 
 SOURCE_ID = 435169
@@ -567,6 +568,10 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
         self.assertIn((f"0x{first_id:016X}", "0x051"), node_keys)
         self.assertIn((f"0x{second_id:016X}", "0x0B0"), node_keys)
         self.assertIn((f"0x{third_id:016X}", "0x060"), node_keys)
+        type_name_by_id = {node["type_id"]: node["type_name"] for node in hi_report["nodes"]}
+        self.assertEqual(type_name_by_id["0x051"], "Model")
+        self.assertEqual(type_name_by_id["0x0B0"], "AnimationList")
+        self.assertEqual(type_name_by_id["0x060"], "PolygonSoupList")
         self.assertFalse(any(node["type_id"] == "0x014" for node in hi_report["nodes"]))
 
         edges = hi_report["edges"]
@@ -580,3 +585,64 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
             and edge["resource_id"] == f"0x{third_id:016X}"
             for edge in edges
         ))
+
+
+class ResourceTypeNameTests(unittest.TestCase):
+    def test_reference_names_cover_graphic_and_nested_asset_types(self):
+        expected = {
+            0x014: "GenesysType",
+            0x015: "GenesysObject",
+            0x051: "Model",
+            0x060: "PolygonSoupList",
+            0x0B0: "AnimationList",
+            0x0B2: "Skeleton",
+            0x0B3: "Animation",
+            0x106: "VehicleGraphicsSpec",
+            0x303: "ConvexHull",
+        }
+        for type_id, name in expected.items():
+            with self.subTest(type_id=hex(type_id)):
+                self.assertEqual(resource_type_name(type_id), name)
+                self.assertEqual(RESOURCE_TYPE_NAMES[type_id], name)
+
+    def test_unknown_type_uses_stable_hexadecimal_fallback(self):
+        self.assertEqual(resource_type_name(0x0ABC), "Type 0xABC")
+
+    def test_resource_graph_nodes_and_edges_include_reference_type_names(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        graphics_root = next(
+            resource for resource in hi.resources
+            if resource.type_id == TYPE_GRAPHICS_SPEC
+            and (resource.resource_id & 0xFFFFFFFF) == SOURCE_ID
+        )
+        model_id = 0x000000000000A051
+        unknown_id = 0x000000000000A0FE
+        model = make_physical_child(model_id, 14)
+        model.type_id = 0x051
+        unknown = make_physical_child(unknown_id, 15)
+        unknown.type_id = 0x0FE
+        self._append_import(model, unknown_id, 0x10)
+        self._append_import(graphics_root, model_id, 0x30)
+        hi.resources.extend((model, unknown))
+
+        report = inspect_pair(hi, lo, SOURCE_ID)
+        hi_report = report["variants"]["HI"]
+        model_node = next(
+            node for node in hi_report["nodes"]
+            if node["resource_id"] == f"0x{model_id:016X}"
+        )
+        unknown_node = next(
+            node for node in hi_report["nodes"]
+            if node["resource_id"] == f"0x{unknown_id:016X}"
+        )
+        self.assertEqual(model_node["type_name"], "Model")
+        self.assertEqual(unknown_node["type_name"], "Type 0x0FE")
+
+        edge = next(
+            edge for edge in hi_report["edges"]
+            if edge["owner_resource_id"] == f"0x{graphics_root.resource_id:016X}"
+            and edge["resource_id"] == f"0x{model_id:016X}"
+        )
+        self.assertEqual(edge["target_type_names"], ["Model"])
+        self.assertEqual(edge["targets"][0]["type_name"], "Model")
