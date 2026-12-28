@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .performance import VehicleConfigurationSpec
+
 
 def build_addon_manifest(
     *,
@@ -14,6 +16,7 @@ def build_addon_manifest(
     manufacturer_name: str | None = None,
     description: str | None = None,
     year: int | None = None,
+    vehicle_configuration: VehicleConfigurationSpec | None = None,
 ) -> dict[str, Any]:
     for key, value in (("vehicleId", vehicle_id), ("donorVehicleId", donor_vehicle_id), ("manufacturerId", manufacturer_id)):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 0xFFFFFFFF:
@@ -38,6 +41,10 @@ def build_addon_manifest(
         if isinstance(year, bool) or not isinstance(year, int) or year < 1885 or year > 2200:
             raise ValueError("year must be an integer between 1885 and 2200")
         manifest["year"] = year
+    if vehicle_configuration is not None:
+        vehicle_configuration.validate()
+        manifest["vehicleClass"] = vehicle_configuration.vehicle_class
+        manifest["technicalProfile"] = vehicle_configuration.to_manifest_profile()
     return manifest
 
 
