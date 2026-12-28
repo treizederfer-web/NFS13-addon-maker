@@ -284,6 +284,33 @@ def _schema_field(type_db: TypeDatabase, schema, name_hash: int, label: str):
     return matches[0]
 
 
+def _validate_torque_curve_field(field, parent_schema, point_schema, label: str) -> None:
+    """Validate a pointer-backed array descriptor using its actual storage width.
+
+    Genesys mu_type_size describes each array element (Point2DWithTangents
+    here), not the four-byte pointer stored inside the parent object.
+    """
+    storage_ops = field.storage_ops
+    if storage_ops not in (
+        (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY),
+        (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY, VALUE_TYPE_POINTER),
+    ):
+        raise BundleError(
+            f"{label}: unsupported Genesys storage path {field.storage_path}; "
+            f"raw_flags={field.flags:#04x}, slots={field.value_type_slots}"
+        )
+    if field.offset < 0 or field.offset + 4 > parent_schema.size:
+        raise BundleError(
+            f"{label}: 32-bit array pointer slot extends beyond parent schema "
+            f"(offset={field.offset:#x}, pointer_size=0x4, schema={parent_schema.size:#x})"
+        )
+    if field.size != point_schema.size:
+        raise BundleError(
+            f"{label}: declared array element size does not match its Genesys element schema "
+            f"(field_size={field.size:#x}, element_schema_size={point_schema.size:#x})"
+        )
+
+
 def _field_of_schema(type_db: TypeDatabase, parent_schema, child_schema_id: int, label: str):
     matches = []
     for field in type_db.all_fields(parent_schema):
@@ -345,10 +372,11 @@ def _resolve_torque_curve_bases(
             f"raw_flags={field.flags:#04x}, slots={field.value_type_slots}, "
             f"field_size={field.size:#x}, field_offset={field.offset:#x}"
         )
-    if field.size != 4 or field.offset < 0 or parent_base + field.offset + 4 > len(data):
+    if field.size != point_schema.size or field.offset < 0 or parent_base + field.offset + 4 > len(data):
         raise BundleError(
-            f"{label}: array pointer field is outside the schema/data "
-            f"(size={field.size:#x}, offset={field.offset:#x}, parent={parent_base:#x})"
+            f"{label}: pointer slot or declared array element size is invalid "
+            f"(element_size={field.size:#x}, expected_element_size={point_schema.size:#x}, "
+            f"pointer_offset={field.offset:#x}, parent={parent_base:#x})"
         )
     array_pointer = _read_u32(data, parent_base + field.offset, label + " array pointer", endian)
     if array_pointer <= 0:
@@ -656,11 +684,9 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         point_schema = type_db.for_resource(pointer_field.type_id)
         if point_schema is None or point_schema.schema_id != SCHEMA_TORQUE_POINT:
             raise BundleError(f"{variant}: TorqueCurve element schema is not Point2DWithTangents")
-        if pointer_field.offset < 0 or pointer_field.offset + pointer_field.size > power_schema.size:
-            raise BundleError(
-                f"{variant}: TorqueCurve field extends beyond Power_curve schema "
-                f"(offset={pointer_field.offset:#x}, size={pointer_field.size:#x}, schema={power_schema.size:#x})"
-            )
+        _validate_torque_curve_field(
+            pointer_field, power_schema, point_schema, f"{variant}: TorqueCurve"
+        )
         count_pos = power_base + count_field.offset
         linked_count = type_db.resolve_array_count_field(power_schema, pointer_field)
         if linked_count.name_hash != HASH_TORQUE_CURVE_COUNT or linked_count.offset != count_field.offset:
