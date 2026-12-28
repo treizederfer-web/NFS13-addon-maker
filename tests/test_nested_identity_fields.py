@@ -17,8 +17,8 @@ def make_schema(size: int = 0x40) -> TypeSchema:
         name="UniqueIdArrayFixture",
         kind=7,
         size=size,
-        version=2,
-        base_resource_id=0,
+        alignment_log2=2,
+        base_type_id=0,
         fields=[],
         field_table_offset=0,
     )
