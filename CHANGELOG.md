@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0a7 — Reopen existing ADDON and update performance data
+- Added `Ouvrir un ADDON déjà généré` to the GUI. It validates addon.json and the matching HI/LO pair, restores the existing identity/metadata and preloads the latest saved seven-field technical sheet when present.
+- Added the GUI action `3. Mettre à jour les stats` and CLI command `update-addon --addon-dir ...`; it modifies the existing ADDON's physical HI/LO data without performing a second identity retarget.
+- The updater stages new HI/LO bundles, reopens and verifies the physical read-back, then replaces only HI, LO and conversion-report.json. addon.json, model/texture assets and unrelated user files remain untouched.
+- The updater records a performance update history and uses rollback if publication fails. Older Addon Maker folders without a saved technical sheet can still be opened; the seven fields must be supplied before updating.
+- Decoupled read-only physical root discovery from the V4 five-child identity-retarget requirement. Physical inspection no longer rejects a pair merely because its RaceCarPhysicalDefinition does not import the exact sourceID+4..+8 child pattern; the existing identity converter still requires that validated V4 graph.
+- Added tests for reopening manifests/reports, regular HI/LO pair validation, update command parsing, asset/manifest preservation and rollback. The current CI run covers 53 tests.
+
 ## 0.2.0a6 — Schema-driven dynamic physics writer
 - Added Genesys schema resolution for inline nested Point2D XY members inside TangentIn and TangentOut; each HI/LO BNDL receives independent absolute offsets.
 - Added write-readiness diagnostics for required scalar/tangent/aero/gearbox/mass fields, bounds, imports, overlapping writes and HI/LO torque-point count consistency.
