@@ -18,13 +18,14 @@ from nfs13_addon_maker.performance import (
     _locate_handling_nodes, SCHEMA_HANDLING, SCHEMA_ENGINE, SCHEMA_AERO, SCHEMA_POWER_CURVE,
     _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
     write_custom_performance, HASH_POINT_XY, _resolve_torque_curve_bases,
+    _validate_torque_curve_field,
 )
 
 
 class PerformanceModelTests(unittest.TestCase):
     def test_torque_point_resolver_follows_pointer_array_of_pointers(self):
         data = bytearray(0x200)
-        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x19, 0)
+        field = FieldSchema(0, 0, 0, 1, 0x20, 0, 1, 4, 0x19, 0)
         point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
         struct.pack_into("<I", data, 0x10, 0x40)
         struct.pack_into("<III", data, 0x40, 0xA0, 0xC0, 0xE0)
@@ -36,9 +37,30 @@ class PerformanceModelTests(unittest.TestCase):
         self.assertEqual(point_bases, [0xA0, 0xC0, 0xE0])
         self.assertEqual(entry_offsets, [0x40, 0x44, 0x48])
 
+    def test_torque_curve_schema_bounds_use_pointer_width_not_element_size(self):
+        # Fudgepop's MW2012 type extraction documents TorqueCurve at 0x4C,
+        # with a 0x48-byte Point2DWithTangents element type in a 0x54-byte
+        # Power_curve schema. Only the pointer slot (4 bytes) is inline.
+        field = FieldSchema(0, 0, 0, 1, 0x48, 0x4C, 1, 4, 0x09, 0)
+        parent_schema = SimpleNamespace(size=0x54)
+        point_schema = SimpleNamespace(size=0x48)
+        _validate_torque_curve_field(field, parent_schema, point_schema, "test TorqueCurve")
+
+        out_of_bounds = FieldSchema(0, 0, 0, 1, 0x48, 0x52, 1, 4, 0x09, 0)
+        with self.assertRaisesRegex(BundleError, "pointer slot extends beyond parent schema"):
+            _validate_torque_curve_field(
+                out_of_bounds, parent_schema, point_schema, "test TorqueCurve"
+            )
+
+        wrong_element_size = FieldSchema(0, 0, 0, 1, 0x40, 0x4C, 1, 4, 0x09, 0)
+        with self.assertRaisesRegex(BundleError, "element size does not match"):
+            _validate_torque_curve_field(
+                wrong_element_size, parent_schema, point_schema, "test TorqueCurve"
+            )
+
     def test_torque_point_resolver_keeps_inline_struct_array_supported(self):
         data = bytearray(0x200)
-        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x09, 0)
+        field = FieldSchema(0, 0, 0, 1, 0x20, 0, 1, 4, 0x09, 0)
         point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
         struct.pack_into("<I", data, 0x10, 0x40)
 
@@ -51,7 +73,7 @@ class PerformanceModelTests(unittest.TestCase):
 
     def test_torque_point_resolver_rejects_external_imports_and_duplicate_pointers(self):
         data = bytearray(0x200)
-        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x19, 0)
+        field = FieldSchema(0, 0, 0, 1, 0x20, 0, 1, 4, 0x19, 0)
         point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
         struct.pack_into("<I", data, 0x10, 0x40)
         struct.pack_into("<III", data, 0x40, 0xA0, 0xC0, 0xE0)
