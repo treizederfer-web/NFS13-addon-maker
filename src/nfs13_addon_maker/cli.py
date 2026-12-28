@@ -11,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 
 from . import __version__
+from .addon_project import load_existing_addon
 from .bndl import Bundle, BundleError, bundle_summary
 from .decompiled import inspect_decompiled_vehicle
 from .manifest import build_addon_manifest, write_addon_manifest
@@ -25,6 +26,7 @@ from .performance import (
     preview_custom_performance,
     write_custom_performance,
     verify_custom_performance_inspection,
+    resolve_performance_resources,
 )
 
 
@@ -319,6 +321,171 @@ def cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+
+
+def cmd_update_addon(args: argparse.Namespace) -> int:
+    """Update only the physics in an already-generated ADDON; never retarget IDs again."""
+    project = load_existing_addon(args.addon_dir)
+    spec = _performance_spec_from_args(args)
+    if spec is None:
+        raise ValueError("update-addon requires all seven custom performance fields")
+
+    root = project["directory"]
+    vehicle_id = project["vehicle_id"]
+    hi_path = project["hi_path"]
+    lo_path = project["lo_path"]
+    hi, lo = Bundle.open(hi_path), Bundle.open(lo_path)
+
+    layout = inspect_performance_layout(hi, lo, source_vehicle_id=vehicle_id)
+    if not layout.get("write_ready"):
+        blockers = layout.get("write_blockers", [])
+        raise BundleError(
+            "Existing ADDON physics layout is not write-ready: "
+            + ("; ".join(blockers) if blockers else "no valid HI/LO writer layout")
+        )
+    resolved_id, identities = resolve_performance_resources(hi, lo, source_vehicle_id=vehicle_id)
+    if resolved_id != vehicle_id:
+        raise BundleError(
+            f"existing ADDON identity mismatch: addon.json vehicleId={vehicle_id}, "
+            f"physical resources resolved as {resolved_id}"
+        )
+
+    write_report = write_custom_performance(hi, lo, spec, layout, identities)
+    preview = preview_custom_performance(spec)
+
+    report = dict(project["report"])
+    history = list(report.get("performance_update_history", []))
+    previous_spec = project.get("performance_spec")
+    if previous_spec and (
+        not history
+        or not isinstance(history[-1], dict)
+        or history[-1].get("specification") != previous_spec
+    ):
+        history.append({
+            "source": "previous_conversion_report",
+            "specification": previous_spec,
+        })
+    history.append({
+        "source": "update_addon",
+        "specification": spec.to_dict(),
+    })
+    report["performance_update_history"] = history
+    report["performance_preview"] = preview
+    report["performance_layout"] = layout
+    report["performance_physics_write"] = write_report
+    report["performance_update"] = {
+        "updated_existing_addon": True,
+        "vehicle_id": vehicle_id,
+        "preserved_addon_manifest": True,
+        "preserved_other_files": True,
+        "identity_retarget_performed": False,
+    }
+    report["written"] = True
+
+    stage = Path(tempfile.mkdtemp(prefix=".nfs13-addon-update-", dir=root))
+    try:
+        staged_hi = stage / hi_path.name
+        staged_lo = stage / lo_path.name
+        staged_report = stage / "conversion-report.json"
+        hi.save(staged_hi, verify=True)
+        lo.save(staged_lo, verify=True)
+
+        hi_readback, lo_readback = Bundle.open(staged_hi), Bundle.open(staged_lo)
+        saved_layout = inspect_performance_layout(
+            hi_readback, lo_readback, source_vehicle_id=vehicle_id
+        )
+        physics_readback = verify_custom_performance_inspection(saved_layout, write_report)
+        if len(hi_readback.resources) != len(hi.resources) or len(lo_readback.resources) != len(lo.resources):
+            raise BundleError("resource counts changed while updating the existing ADDON")
+
+        report["performance_physics_readback"] = physics_readback
+        outputs = dict(report.get("outputs") or {})
+        outputs["HI"] = {
+            "path": hi_path.name,
+            "bytes": staged_hi.stat().st_size,
+            "sha256": _sha256(staged_hi),
+        }
+        outputs["LO"] = {
+            "path": lo_path.name,
+            "bytes": staged_lo.stat().st_size,
+            "sha256": _sha256(staged_lo),
+        }
+        outputs.setdefault("addon_json", {"path": "addon.json", "preserved": True})
+        report["outputs"] = outputs
+        validation = dict(report.get("validation") or {})
+        validation["bndl_readback"] = "PASS"
+        validation["performance_physics_readback"] = "PASS"
+        validation["resource_count_preserved"] = {"HI": True, "LO": True}
+        report["validation"] = validation
+        report["output_directory"] = str(root)
+        staged_report.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+        _publish_existing_addon_update(
+            stage,
+            root,
+            (hi_path.name, lo_path.name, staged_report.name),
+        )
+    except Exception:
+        backup = stage / "backup"
+        # Preserve rollback files if restoration itself failed.
+        if not backup.is_dir() or not any(backup.iterdir()):
+            shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+    _print_json(report)
+    return 0
+
+
+def _publish_existing_addon_update(
+    stage: Path,
+    addon_root: Path,
+    filenames: tuple[str, ...],
+) -> None:
+    """Replace only the HI/LO pair and report, with rollback; keep manifest/assets intact."""
+    backup = stage / "backup"
+    backup.mkdir()
+    backed_up: list[str] = []
+    published: list[str] = []
+
+    try:
+        for name in filenames:
+            destination = addon_root / name
+            if destination.exists() or destination.is_symlink():
+                if destination.is_symlink() or not destination.is_file():
+                    raise BundleError(f"refusing to update non-regular ADDON file: {destination}")
+                os.replace(destination, backup / name)
+                backed_up.append(name)
+
+        for name in filenames:
+            source = stage / name
+            if not source.is_file():
+                raise BundleError(f"staged ADDON update is missing {name}")
+            os.replace(source, addon_root / name)
+            published.append(name)
+    except Exception as exc:
+        rollback_errors: list[str] = []
+        for name in reversed(published):
+            try:
+                (addon_root / name).unlink(missing_ok=True)
+            except OSError as rollback_error:
+                rollback_errors.append(f"remove {name}: {rollback_error}")
+        for name in reversed(backed_up):
+            try:
+                os.replace(backup / name, addon_root / name)
+            except OSError as rollback_error:
+                rollback_errors.append(f"restore {name}: {rollback_error}")
+        if rollback_errors:
+            raise BundleError(
+                "ADDON update failed and rollback was incomplete; original files/backups are preserved at "
+                f"{backup}. Details: " + "; ".join(rollback_errors)
+            ) from exc
+        raise BundleError(f"ADDON update failed; original files were restored: {exc}") from exc
+
+    shutil.rmtree(stage, ignore_errors=True)
+
 def _validate_existing_output_directory(output_dir: Path, vehicle_id: int) -> None:
     """Fail closed unless the target is an Addon Maker folder for this same vehicle ID."""
     if output_dir.is_symlink():
@@ -454,6 +621,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     convert.add_argument("--dry-run", action="store_true", help="analyse only; do not write files")
     convert.set_defaults(func=cmd_convert)
+
+    update_addon = sub.add_parser(
+        "update-addon",
+        help="update the technical-sheet physics in an existing Addon Maker folder without retargeting its identity",
+    )
+    update_addon.add_argument("--addon-dir", required=True, help="existing ADDON folder containing addon.json and HI/LO BNDLs")
+    _add_performance_arguments(update_addon)
+    update_addon.set_defaults(func=cmd_update_addon)
     return parser
 
 
