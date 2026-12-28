@@ -2,7 +2,7 @@
 
 **Status:** two-mode UI/backend is still a design plan; schema-driven physics writer is implemented  
 **Applies to:** NFS13 Addon Maker  
-**Current code baseline:** v0.2.0a6 (dynamic HI/LO physics writer; REPLACE → ADDON UI only)  
+**Current code baseline:** v0.2.0a7 (dynamic writer; REPLACE → ADDON plus existing ADDON performance update; FROM SCRATCH still pending)  
 **Date:** 2026-12-28
 
 ## Objective
@@ -84,7 +84,7 @@ The seven-field writer keeps the donor's torque-point count, samples the generat
 
 This removes per-car physics fingerprints and hard-coded offsets. It does **not** remove the existing identity-retarget restrictions: the selected pair must still satisfy the current verified VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec graph and resource relationship checks. Expanding those identity graph rules is separate work from making physics writes schema-driven.
 
-The same function is intended for both REPLACE → ADDON and FROM SCRATCH. It is already wired to the REPLACE → ADDON **2. Générer l'ADDON** action. The FROM SCRATCH UI and native donor scanner are not implemented yet.
+The same function is intended for both REPLACE → ADDON and FROM SCRATCH. It is wired to the **2. Générer l'ADDON** action and to the targeted `update-addon` flow for already generated packages (which deliberately skips identity retargeting). The FROM SCRATCH UI and native donor scanner are not implemented yet.
 
 ## Shared backend architecture
 
