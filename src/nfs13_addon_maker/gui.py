@@ -240,6 +240,13 @@ def main() -> int:
     browse_mods_button = ttk.Button(output_box, text="Parcourir…", command=browse_mods_directory)
     browse_mods_button.grid(row=2, column=2, padx=(8, 0), pady=4)
 
+    overwrite_existing_var = tk.BooleanVar(value=False)
+    ttk.Checkbutton(
+        output_box,
+        text="Mettre à jour un ADDON existant (remplacer entièrement son dossier)",
+        variable=overwrite_existing_var,
+    ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
     def refresh_auto_destination() -> None:
         mods_dir = fields["mods_dir"].get().strip()
         if not mods_dir:
@@ -471,13 +478,18 @@ def main() -> int:
             model=model,
             vehicle_id=vehicle_id,
         )
-        if output_path.exists():
-            raise ValueError(
-                "Le dossier de destination existe déjà. Aucun fichier ne sera écrasé. "
-                "Choisis un autre nom de dossier ADDON ou une autre destination.\n\n"
-                f"Destination : {output_path}"
-            )
+        destination_exists = output_path.exists() or output_path.is_symlink()
+        if destination_exists:
+            if output_path.is_symlink() or not output_path.is_dir():
+                raise ValueError("La destination existe mais n'est pas un dossier ADDON remplaçable.")
+            if not overwrite_existing_var.get():
+                raise ValueError(
+                    "Le dossier existe déjà. Coche « Mettre à jour un ADDON existant » pour le remplacer."
+                    f"\n\nDestination : {output_path}"
+                )
         args += ["--output", str(output_path)]
+        if overwrite_existing_var.get():
+            args.append("--overwrite")
         return args
 
     def run_command(mode: str) -> None:
@@ -486,6 +498,23 @@ def main() -> int:
         except Exception as exc:
             messagebox.showerror("Paramètres invalides", str(exc))
             return
+
+        if mode == "convert" and "--overwrite" in command:
+            output_index = command.index("--output")
+            destination = Path(command[output_index + 1])
+            if destination.exists():
+                confirmed = messagebox.askyesno(
+                    "Confirmer la mise à jour",
+                    "Le dossier ADDON existant va être remplacé intégralement après validation des nouveaux BNDL.\n\n"
+                    "Tous les fichiers actuels de ce dossier, y compris les fichiers ajoutés manuellement, "
+                    "seront remplacés/supprimés. Le remplacement ne sera publié qu'après le read-back réussi.\n\n"
+                    f"Destination : {destination}\n\nContinuer ?",
+                    icon="warning",
+                )
+                if not confirmed:
+                    status.set("Mise à jour annulée.")
+                    return
+
         for button in buttons:
             button.configure(state="disabled")
         progress.start(10)
@@ -581,6 +610,7 @@ def main() -> int:
     result.insert("end", "L'écriture des stats custom reste verrouillée tant que le layout inline n'est pas validé.\n")
     result.insert("end", "Le 0–100 et les notes Rollout restent hérités du donneur jusqu'à calibration du modèle de jeu.\n")
     result.insert("end", "Installation automatique décochée par défaut : si activée, l'ADDON est généré directement dans le dossier mods choisi.\n")
+    result.insert("end", "Mise à jour : coche la case de remplacement ; seul un dossier Addon Maker valide du même vehicleId peut être remplacé, après confirmation.\n")
 
     if game_dir_initial:
         root.after(250, lambda: load_maker_list(show_message=False))
