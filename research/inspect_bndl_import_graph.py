@@ -1,0 +1,390 @@
+"""Read-only inventory of BND2 import-table edges across PC bundle folders.
+
+The scanner reads each resource table and inflates only chunk 0 for resources
+that have imports. It does not read or inflate geometry, textures, audio payload
+chunks, or any other resource chunk. It never writes a BNDL.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import struct
+import zlib
+from pathlib import Path
+from typing import Any
+
+MAGIC = b"bnd2"
+VERSION = 5
+PLATFORM_PC = 1
+ENTRY_SIZE = 0x48
+HEADER_MIN = 0x30
+SIZE_MASK = 0x0FFFFFFF
+F_COMPRESSED = 0x01
+MAX_RESOURCES = 100_000
+
+
+def _parse_int(value: str) -> int:
+    try:
+        return int(value, 0)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid integer: {value!r}") from exc
+
+
+def _read_report_values(report_paths: list[Path]) -> tuple[set[int], dict[int, list[dict[str, Any]]]]:
+    values: set[int] = set()
+    provenance: dict[int, list[dict[str, Any]]] = {}
+    for path in report_paths:
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"cannot read identity report {path}: {exc}") from exc
+        variants = report.get("variants")
+        if not isinstance(variants, dict):
+            raise ValueError(f"{path}: missing variants object")
+        for variant_name, variant in variants.items():
+            for obj in variant.get("objects", []):
+                for field in obj.get("unique_id_fields", []):
+                    if field.get("is_resource_own_id"):
+                        continue
+                    value = field.get("value")
+                    if not isinstance(value, int) or value <= 0 or value > 0xFFFFFFFF:
+                        continue
+                    values.add(value)
+                    provenance.setdefault(value, []).append({
+                        "report": path.name,
+                        "source_vehicle_id": report.get("source_vehicle_id"),
+                        "variant": variant_name,
+                        "owner_resource_id": obj.get("resource_id"),
+                        "owner_schema": obj.get("root_schema"),
+                        "schema": field.get("schema"),
+                        "schema_path": field.get("schema_path", []),
+                        "field_hash": field.get("field_hash"),
+                        "field_index": field.get("field_index"),
+                        "array_index": field.get("array_index"),
+                        "absolute_chunk_offset": field.get("absolute_chunk_offset"),
+                    })
+    return values, provenance
+
+
+def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str, Any]]]:
+    file_size = path.stat().st_size
+    with path.open("rb") as handle:
+        header = handle.read(HEADER_MIN)
+        if len(header) < HEADER_MIN or header[:4] != MAGIC:
+            raise ValueError("missing or truncated BND2 header")
+        candidates = []
+        for endian in ("<", ">"):
+            version, platform = struct.unpack_from(endian + "HH", header, 4)
+            if version == VERSION and platform in (PLATFORM_PC, 2):
+                candidates.append((endian, platform))
+        if len(candidates) != 1:
+            raise ValueError("unsupported or ambiguous BND2 version/platform")
+        endian, platform = candidates[0]
+        if platform != PLATFORM_PC:
+            raise ValueError(f"platform {platform} is not PC")
+        _debug_offset, count, entry_offset = struct.unpack_from(endian + "III", header, 8)
+        chunk_offsets = struct.unpack_from(endian + "4I", header, 0x14)
+        flags = struct.unpack_from(endian + "I", header, 0x24)[0]
+        if count > MAX_RESOURCES:
+            raise ValueError(f"resource count {count} exceeds safety limit")
+        if entry_offset < HEADER_MIN:
+            raise ValueError(f"resource table offset {entry_offset:#x} is invalid")
+        table_size = count * ENTRY_SIZE
+        if entry_offset + table_size > file_size:
+            raise ValueError("resource table extends beyond file size")
+        handle.seek(entry_offset)
+        table = handle.read(table_size)
+        if len(table) != table_size:
+            raise ValueError("truncated resource table")
+
+    resources: list[dict[str, Any]] = []
+    for index in range(count):
+        off = index * ENTRY_SIZE
+        resource_id = struct.unpack_from(endian + "Q", table, off)[0]
+        us_words = struct.unpack_from(endian + "4I", table, off + 0x08)
+        cs_words = struct.unpack_from(endian + "4I", table, off + 0x18)
+        data_offsets = struct.unpack_from(endian + "4I", table, off + 0x28)
+        import_offset, type_id = struct.unpack_from(endian + "2I", table, off + 0x38)
+        import_count, resource_flags, stream = struct.unpack_from(endian + "HBB", table, off + 0x40)
+        resources.append({
+            "index": index,
+            "resource_id": resource_id,
+            "resource_type_id": type_id,
+            "stream": stream,
+            "import_offset": import_offset,
+            "import_count": import_count,
+            "chunk0_uncompressed_size": us_words[0] & SIZE_MASK,
+            "chunk0_stored_size": cs_words[0] & SIZE_MASK,
+            "chunk0_data_offset": data_offsets[0],
+            "chunk0_file_offset": chunk_offsets[0] + data_offsets[0],
+        })
+    return endian, bool(flags & F_COMPRESSED), resources
+
+
+def _read_imports(
+    path: Path,
+    endian: str,
+    compressed: bool,
+    resource: dict[str, Any],
+) -> list[dict[str, Any]]:
+    import_count = resource["import_count"]
+    if not import_count:
+        return []
+    stored_size = resource["chunk0_stored_size"]
+    uncompressed_size = resource["chunk0_uncompressed_size"]
+    file_offset = resource["chunk0_file_offset"]
+    if stored_size <= 0 or uncompressed_size <= 0:
+        raise ValueError(
+            f"resource {resource['resource_id']:#018x}: import table exists but chunk 0 is empty"
+        )
+    with path.open("rb") as handle:
+        handle.seek(file_offset)
+        stored = handle.read(stored_size)
+    if len(stored) != stored_size:
+        raise ValueError(f"resource {resource['resource_id']:#018x}: truncated chunk 0")
+    try:
+        chunk0 = zlib.decompress(stored) if compressed else stored
+    except zlib.error as exc:
+        raise ValueError(
+            f"resource {resource['resource_id']:#018x}: chunk 0 decompression failed: {exc}"
+        ) from exc
+    if len(chunk0) != uncompressed_size:
+        raise ValueError(
+            f"resource {resource['resource_id']:#018x}: chunk 0 size mismatch "
+            f"{len(chunk0)} != {uncompressed_size}"
+        )
+    start = resource["import_offset"]
+    table_size = import_count * 16
+    if start < 0 or start + table_size > len(chunk0):
+        raise ValueError(
+            f"resource {resource['resource_id']:#018x}: import table "
+            f"[{start:#x}, {start + table_size:#x}) is outside chunk 0 ({len(chunk0):#x})"
+        )
+
+    imports = []
+    for index in range(import_count):
+        offset = start + index * 16
+        target_id, raw_offset, padding = struct.unpack_from(endian + "QII", chunk0, offset)
+        imports.append({
+            "import_index": index,
+            "target_resource_id": target_id,
+            "raw_offset": raw_offset,
+            "offset": raw_offset & 0x7FFFFFFF,
+            "raw_offset_high_bit": bool(raw_offset & 0x80000000),
+            "padding": padding,
+        })
+    return imports
+
+
+def build_import_catalog(
+    bndl_root: Path,
+    *,
+    report_paths: list[Path] | None = None,
+    source_types: set[int] | None = None,
+) -> dict[str, Any]:
+    if not bndl_root.is_dir():
+        raise ValueError(f"BNDL root is not a directory: {bndl_root}")
+    paths = sorted(
+        path for path in bndl_root.rglob("*")
+        if path.is_file() and path.suffix.upper() == ".BNDL"
+    )
+    if not paths:
+        raise ValueError(f"no .BNDL files found under {bndl_root}")
+
+    wanted_values, provenance = _read_report_values(report_paths or [])
+    source_types = source_types or set()
+    if not wanted_values and not source_types:
+        raise ValueError("supply at least one --report or --source-type filter")
+
+    bundle_records: list[dict[str, Any]] = []
+    target_index: dict[int, list[dict[str, Any]]] = {}
+    errors: list[dict[str, str]] = []
+    skipped_non_pc = 0
+    resource_total = 0
+
+    for path in paths:
+        relative = path.relative_to(bndl_root).as_posix()
+        try:
+            endian, compressed, resources = _read_bundle_header_and_table(path)
+        except ValueError as exc:
+            if str(exc).startswith("platform ") and "is not PC" in str(exc):
+                skipped_non_pc += 1
+                continue
+            errors.append({"bundle": relative, "error": str(exc)})
+            continue
+        bundle_records.append({
+            "path": path,
+            "relative": relative,
+            "endian": endian,
+            "compressed": compressed,
+            "resources": resources,
+        })
+        resource_total += len(resources)
+        for resource in resources:
+            target_index.setdefault(resource["resource_id"], []).append({
+                "bundle": relative,
+                "resource_id": f"0x{resource['resource_id']:016X}",
+                "type_id": f"0x{resource['resource_type_id']:X}",
+                "stream": resource["stream"],
+                "resource_table_index": resource["index"],
+            })
+
+    edges: list[dict[str, Any]] = []
+    resources_with_imports = 0
+    imported_resources_scanned = 0
+
+    for bundle in bundle_records:
+        for resource in bundle["resources"]:
+            if not resource["import_count"]:
+                continue
+            source_type = resource["resource_type_id"]
+            source_selected = bool(source_types) and source_type in source_types
+            try:
+                imports = _read_imports(
+                    bundle["path"],
+                    bundle["endian"],
+                    bundle["compressed"],
+                    resource,
+                )
+            except ValueError as exc:
+                errors.append({
+                    "bundle": bundle["relative"],
+                    "resource_id": f"0x{resource['resource_id']:016X}",
+                    "error": str(exc),
+                })
+                continue
+            imported_resources_scanned += 1
+            if imports:
+                resources_with_imports += 1
+            for item in imports:
+                target_id = item["target_resource_id"]
+                target_low32 = target_id & 0xFFFFFFFF
+                reference_selected = target_low32 in wanted_values
+                if wanted_values or source_types:
+                    if not (reference_selected or source_selected):
+                        continue
+                targets = target_index.get(target_id, [])
+                edges.append({
+                    "source_bundle": bundle["relative"],
+                    "source_resource_id": f"0x{resource['resource_id']:016X}",
+                    "source_type_id": f"0x{source_type:X}",
+                    "source_stream": resource["stream"],
+                    **{
+                        key: value for key, value in item.items()
+                        if key != "target_resource_id"
+                    },
+                    "target_resource_id": f"0x{target_id:016X}",
+                    "target_low32": f"0x{target_low32:08X}",
+                    "target_matches_in_scanned_bundles": targets,
+                    "target_match_count": len(targets),
+                    "target_resolved_in_scan": bool(targets),
+                    "matched_report_uses": provenance.get(target_low32, []),
+                })
+
+    resolved_edges = sum(1 for edge in edges if edge["target_resolved_in_scan"])
+    return {
+        "profile": "pc-retail-bndl-import-reference-catalog-v1",
+        "read_only": True,
+        "scan_method": (
+            "BND2 resource tables plus chunk 0 only for resources with imports; "
+            "no chunk 1-3 payloads are read or inflated"
+        ),
+        "warning": (
+            "An import edge is evidence of a serialized resource dependency, not ownership. "
+            "Unresolved targets may live in game/global bundles outside the scanned root. "
+            "All 64-bit IDs and every duplicate target candidate are preserved."
+        ),
+        "bndl_root": str(bndl_root),
+        "source_reports": [str(path) for path in (report_paths or [])],
+        "filters": {
+            "unique_id_low32_values": len(wanted_values),
+            "source_type_ids": [f"0x{value:X}" for value in sorted(source_types)],
+        },
+        "summary": {
+            "bundle_files_found": len(paths),
+            "bundle_files_scanned": len(bundle_records),
+            "bundle_files_skipped_non_pc": skipped_non_pc,
+            "resource_table_entries_scanned": resource_total,
+            "resources_with_imports_scanned": imported_resources_scanned,
+            "resources_with_nonempty_import_tables": resources_with_imports,
+            "filtered_import_edges": len(edges),
+            "edges_resolved_in_scanned_root": resolved_edges,
+            "edges_unresolved_in_scanned_root": len(edges) - resolved_edges,
+            "edges_with_multiple_target_candidates": sum(
+                1 for edge in edges if edge["target_match_count"] > 1
+            ),
+            "bundle_or_resource_errors": len(errors),
+        },
+        "errors": errors,
+        "edges": edges,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Inventory serialized PC BND2 import references without inflating payload chunks."
+    )
+    parser.add_argument(
+        "--bndl-root",
+        required=True,
+        type=Path,
+        help="Game or extracted folder recursively containing PC .BNDL files.",
+    )
+    parser.add_argument(
+        "--report",
+        action="append",
+        default=[],
+        type=Path,
+        help="Identity report JSON; repeat to filter target low32 values and preserve field provenance.",
+    )
+    parser.add_argument(
+        "--source-type",
+        action="append",
+        default=[],
+        type=_parse_int,
+        help="Include every import edge emitted by this source resource type; e.g. 0x207 for VehicleSound.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("bndl-import-reference-catalog-v1.json"),
+        help="Output JSON path.",
+    )
+    args = parser.parse_args()
+
+    try:
+        catalog = build_import_catalog(
+            args.bndl_root,
+            report_paths=args.report,
+            source_types=set(args.source_type),
+        )
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(catalog, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+    summary = catalog["summary"]
+    print(f"BND2 import catalog written: {args.output.resolve()}")
+    print(
+        f"Bundles scanned: {summary['bundle_files_scanned']}/"
+        f"{summary['bundle_files_found']}; resource entries: "
+        f"{summary['resource_table_entries_scanned']}"
+    )
+    print(
+        f"Import-bearing resources inspected: {summary['resources_with_imports_scanned']}; "
+        f"filtered edges: {summary['filtered_import_edges']}"
+    )
+    print(
+        f"Edges resolved in scanned root: {summary['edges_resolved_in_scanned_root']}; "
+        f"unresolved: {summary['edges_unresolved_in_scanned_root']}"
+    )
+    if summary["bundle_or_resource_errors"]:
+        print(f"Bundle/resource errors: {summary['bundle_or_resource_errors']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
