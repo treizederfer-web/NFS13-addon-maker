@@ -32,8 +32,10 @@ except ImportError:
     from inspect_identity_graph import _find_roots, _gcid_fields, _schema_info
 
 
-FOLLOW_TYPES = {TYPE_OBJECT}
 NODE_TYPES = {TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC}
+# Every supported data-resource node may itself import more supported data nodes.
+# GenesysType schema metadata remains a separate edge category and is not traversed here.
+FOLLOW_TYPES = NODE_TYPES
 
 
 def _key(resource: Resource) -> tuple[int, int, int]:
