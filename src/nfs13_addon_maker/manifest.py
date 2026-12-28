@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
-from .performance import VehicleConfigurationSpec
+from .performance import VehicleConfigurationSpec, VehiclePerformanceSpec
 
 
 def build_addon_manifest(
@@ -17,6 +18,7 @@ def build_addon_manifest(
     description: str | None = None,
     year: int | None = None,
     vehicle_configuration: VehicleConfigurationSpec | None = None,
+    custom_performance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     for key, value in (("vehicleId", vehicle_id), ("donorVehicleId", donor_vehicle_id), ("manufacturerId", manufacturer_id)):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 0xFFFFFFFF:
@@ -43,10 +45,59 @@ def build_addon_manifest(
         manifest["year"] = year
     if vehicle_configuration is not None:
         vehicle_configuration.validate()
-        # Only the identity category belongs in addon.json. Drivetrain/gearing/tyres
-        # stay in the JSON report until a validated BNDL writer can apply them.
+        # Only the identity category belongs in vehicleClass. The additional
+        # configuration values are persisted as user-entered metadata below;
+        # they remain preview-only and are not written to the BNDL.
         manifest["vehicleClass"] = vehicle_configuration.vehicle_class
+    if custom_performance is not None:
+        manifest["custom_performance"] = dict(custom_performance)
     return manifest
+
+
+
+CUSTOM_PERFORMANCE_FIELDS = (
+    "power_hp",
+    "peak_torque_nm",
+    "peak_torque_rpm",
+    "peak_power_rpm",
+    "redline_rpm",
+    "mass_kg",
+    "top_speed_kmh",
+)
+
+
+def build_custom_performance_metadata(
+    performance_spec: VehiclePerformanceSpec | None,
+    vehicle_configuration: VehicleConfigurationSpec,
+    *,
+    bundle_sha256: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build the complete, reopenable technical-sheet/configuration manifest block."""
+    vehicle_configuration.validate()
+    values = (
+        {key: getattr(performance_spec, key) for key in CUSTOM_PERFORMANCE_FIELDS}
+        if performance_spec is not None
+        else {key: None for key in CUSTOM_PERFORMANCE_FIELDS}
+    )
+    metadata: dict[str, Any] = {
+        **values,
+        "transmission": vehicle_configuration.transmission,
+        "gear_count": vehicle_configuration.gear_count,
+        "tire_profile": vehicle_configuration.tire_profile,
+        "metadata_version": 1,
+    }
+    if bundle_sha256 is not None:
+        if set(bundle_sha256) != {"HI", "LO"} or any(
+            not isinstance(value, str) or len(value) != 64
+            or any(character not in "0123456789abcdef" for character in value.lower())
+            for value in bundle_sha256.values()
+        ):
+            raise ValueError("bundle_sha256 must contain 64-character HI and LO SHA-256 values")
+        metadata["bundle_sha256"] = {
+            "HI": bundle_sha256["HI"].lower(),
+            "LO": bundle_sha256["LO"].lower(),
+        }
+    return metadata
 
 
 def write_addon_manifest(path: str | Path, manifest: dict[str, Any]) -> Path:
