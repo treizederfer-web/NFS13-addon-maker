@@ -1,6 +1,6 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a4 — vehicle category and drivetrain/tyre profile preview**
+**Version 0.2.0a5 — safe ADDON folder updates**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
@@ -103,7 +103,11 @@ The ADDON identity section also offers `Hériter du donneur` (default), `Exotic`
 
 The GUI calls the same CLI engine for both dry-run and conversion; it does not contain a separate retargeting implementation.
 
-In the GUI, the optional **Générer directement dans le dossier mods de NFS13Fix** checkbox directs the final output to the selected `mods` directory. The default is `<game root>\mods`; use **Parcourir…** beside the mods path if your NFS13Fix setup uses a different folder. The converter writes the ADDON directly to that final destination (no intermediate copy), creates the `mods` directory if needed, and refuses to overwrite an existing ADDON folder. Keep the output folder name unique for each vehicle.
+In the GUI, the optional **Générer directement dans le dossier mods de NFS13Fix** checkbox directs the final output to the selected `mods` directory. The default is `<game root>\mods`; use **Parcourir…** beside the mods path if your NFS13Fix setup uses a different folder. The converter writes the ADDON directly to that final destination (no intermediate copy) and creates the `mods` directory if needed.
+
+The checkbox **Mettre à jour un ADDON existant** is unchecked by default. When enabled, the GUI asks for confirmation before replacing the complete destination folder. Replacement is allowed only when the existing folder has an `addon.json`, matching HI/LO BNDL filenames, and the same `vehicleId` as the requested update. New BNDLs are written and read back in a sibling temporary folder before the old folder is moved aside and the new folder is published; the old folder is restored if publication fails. Any extra files placed manually in the ADDON folder are also removed on successful replacement, so keep such files elsewhere.
+
+CLI users can request the same operation with `convert ... --overwrite`. Without that flag, an existing destination remains protected.
 
 ## Example: inspect a replacement vehicle
 
@@ -157,7 +161,7 @@ You may also provide `--donor-vehicle-id` when the NFS13Fix fallback should refe
 
 The converter deliberately does not write manual HP / top-speed / 0–100 / Rollout metadata. The seven technical fields are accepted for preview through `plan`; custom-performance `convert` is blocked until physics serialization is proven. See `research/PERFORMANCE_PIPELINE.md` for the single-source design and current boundary.
 
-The tool refuses to overwrite an existing output folder. On success it creates:
+By default the tool refuses to overwrite an existing output folder. For a previously generated ADDON with the same `vehicleId`, pass `--overwrite` to replace the complete folder after BNDL validation. On success it creates:
 
 ```text
 ADDON_SKYLINE_2027/
