@@ -30,16 +30,9 @@ class ManifestTests(unittest.TestCase):
             vehicle_configuration=configuration,
         )
         self.assertEqual(manifest["vehicleClass"], "Sports")
-        self.assertEqual(
-            manifest["technicalProfile"],
-            {
-                "transmission": "RWD",
-                "gearCount": 6,
-                "tireProfile": "super_sport",
-                "application": "preview_only",
-                "bndlApplied": False,
-            },
-        )
+        self.assertNotIn("technicalProfile", manifest)
+        self.assertEqual(configuration.to_preview_dict()["tireProfile"], "super_sport")
+        self.assertFalse(configuration.to_preview_dict()["bndlApplied"])
 
     def test_inherit_category_is_explicit_in_manifest(self):
         manifest = build_addon_manifest(
@@ -50,7 +43,7 @@ class ManifestTests(unittest.TestCase):
             vehicle_configuration=VehicleConfigurationSpec(),
         )
         self.assertEqual(manifest["vehicleClass"], "inherit")
-        self.assertFalse(manifest["technicalProfile"]["bndlApplied"])
+        self.assertNotIn("technicalProfile", manifest)
 
     def test_custom_manufacturer(self):
         manifest = build_addon_manifest(
