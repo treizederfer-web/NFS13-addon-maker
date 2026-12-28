@@ -35,7 +35,7 @@ class FieldSchema:
     type_hash: int
     count_pointer: int
     name_hash: int
-    size: int
+    size: int  # Genesys mu_type_size: size of each element, not pointer-slot storage width
     offset: int
     count: int
     alignment: int
