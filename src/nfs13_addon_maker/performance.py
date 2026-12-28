@@ -412,13 +412,17 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     if bodies_pointer <= 0 or bodies_pointer + count * body_schema.size > len(data):
         raise BundleError("RigidBodies array lies outside Genesys chunk 0")
     bodies = []
+    imports = resource.imports(endian)
     for index in range(count):
         base = bodies_pointer + index * body_schema.size
-        mass = _read_f32(data, base + mass_field.offset, f"RigidBody[{index}].Mass", endian)
+        mass_offset = base + mass_field.offset
+        if any(mass_offset <= item.offset < mass_offset + 4 for item in imports):
+            raise BundleError(f"RigidBody[{index}].Mass overlaps a Genesys import entry")
+        mass = _read_f32(data, mass_offset, f"RigidBody[{index}].Mass", endian)
         bodies.append({
             "index": index,
             "base": f"0x{base:X}",
-            "mass_offset": f"0x{base + mass_field.offset:X}",
+            "mass_offset": f"0x{mass_offset:X}",
             "mass_kg": mass,
             "is_main_body": index == main_index,
         })
@@ -621,11 +625,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         if any(item["mass_kg"] <= 0 for item in physical_mass_layout["rigid_bodies"]):
             variant_blockers.append(f"{variant}: rigid-body masses must all be positive")
         # A writer may only touch scalar float locations, never embedded imports.
-        record_imports = [
-            item["offset"]
-            for point in point_records
-            for item in point["imports_in_record"]
-        ]
+        all_import_offsets = [f"0x{item.offset:X}" for item in imports]
         handling_write_ranges: list[tuple[int, int, str]] = []
         for key, field_info in power_scalars.items():
             start = _offset_value(field_info["offset"], f"{variant} Power_curve.{key}")
@@ -637,8 +637,6 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                     continue
                 start = _offset_value(value, f"{variant} {field_name}")
                 handling_write_ranges.append((start, start + 8, f"torque point {point['index']} {field_name}"))
-                if any(start <= _offset_value(import_offset, "Genesys import") < start + 8 for import_offset in record_imports):
-                    variant_blockers.append(f"{variant}: {field_name} overlaps a Genesys import entry")
         handling_write_ranges.extend((
             (node["aero_base"] + aero_design.offset, node["aero_base"] + aero_design.offset + 4, "DesignTopSpeed"),
             (node["aero_base"] + aero_boost.offset, node["aero_base"] + aero_boost.offset + 4, "BoostTopSpeed"),
@@ -652,6 +650,11 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 variant_blockers.append(
                     f"{variant}: writable handling fields overlap ({left[2]} and {right[2]})"
                 )
+            if any(
+                left[0] <= _offset_value(import_offset, "Genesys import") < left[1]
+                for import_offset in all_import_offsets
+            ):
+                variant_blockers.append(f"{variant}: writable field {left[2]} overlaps a Genesys import entry")
         mass_ranges = sorted(
             (
                 _offset_value(body["mass_offset"], f"{variant} mass field"),
@@ -1026,6 +1029,40 @@ def write_custom_performance(
             )
             if not _close_float(actual_total_mass, spec.mass_kg, abs_tol=0.02, rel_tol=1e-5):
                 raise BundleError(f"{variant}: in-memory mass read-back mismatch: {actual_total_mass} != {spec.mass_kg}")
+            actual_body_masses = [
+                _read_f32(physical_data, offset, f"{variant} read-back body mass", bundle.endian)
+                for offset in mass_offsets
+            ]
+            if len(actual_body_masses) != len(expected["rigid_body_masses_kg"]) or any(
+                not _close_float(got, wanted, abs_tol=0.02, rel_tol=1e-5)
+                for got, wanted in zip(actual_body_masses, expected["rigid_body_masses_kg"])
+            ):
+                raise BundleError(f"{variant}: in-memory read-back mismatch for individual rigid-body masses")
+            aero_layout = layout_report["variants"][variant]["aerodynamic"]
+            for key, offset_key in (
+                ("design_top_speed_mph", "design_field_offset"),
+                ("boost_top_speed_mph", "boost_field_offset"),
+            ):
+                actual = _read_f32(
+                    handling_data,
+                    _offset_value(aero_layout[offset_key], f"{variant} read-back {key}"),
+                    f"{variant} read-back {key}",
+                    bundle.endian,
+                )
+                if not _close_float(actual, expected["aerodynamic"][key]):
+                    raise BundleError(f"{variant}: in-memory read-back mismatch for {key}")
+            gearbox_layout = layout_report["variants"][variant]["gearboxes"]
+            if len(gearbox_layout) != len(expected["gearbox_final_drives"]):
+                raise BundleError(f"{variant}: gearbox read-back count mismatch")
+            for index, (gearbox, target) in enumerate(zip(gearbox_layout, expected["gearbox_final_drives"])):
+                actual = _read_f32(
+                    handling_data,
+                    _offset_value(gearbox["final_drive_offset"], f"{variant} read-back gearbox {index}"),
+                    f"{variant} read-back gearbox {index}",
+                    bundle.endian,
+                )
+                if not _close_float(actual, target):
+                    raise BundleError(f"{variant}: in-memory read-back mismatch for gearbox {index} final drive")
     except Exception:
         for resource, original in originals.values():
             resource.set_chunk(0, original)
