@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0a5 — Safe ADDON updates and configuration validation
+- Added an explicit GUI checkbox and CLI `--overwrite` option to update an existing Addon Maker output.
+- Replacement is opt-in, confirmed in the GUI, and limited to a valid existing ADDON folder with matching `vehicleId` and HI/LO bundles.
+- New files are staged and verified before a sibling-directory swap; the previous folder is restored if publishing fails.
+- Added conversion-report overwrite metadata and tests for non-default class/drivetrain/gear/tyre selections.
+- Clarified that only `vehicleClass` is stored in `addon.json`; transmission, gear count and tyre profile remain preview-only and do not alter BNDL physics.
+
 ## 0.2.0a4 — Vehicle configuration preview
 - Added donor-inherited ADDON category selection and explicit Exotic/Sports/Muscle/Race/SUV/Everyday overrides.
 - Added preview-only transmission, gear-count (4–8) and tyre/grip-profile selections.
