@@ -311,6 +311,50 @@ def _validate_torque_curve_field(field, parent_schema, point_schema, label: str)
         )
 
 
+def _validate_nested_struct_field(field, parent_schema, child_schema, label: str) -> None:
+    """Validate a single nested Genesys struct field against its storage descriptor.
+
+    For inline members, mu_type_size is the inline width. For pointer members,
+    the parent stores only a 32-bit pointer while mu_type_size describes the
+    pointed-to struct's size.
+    """
+    if child_schema is None or child_schema.size <= 0:
+        raise BundleError(f"{label}: nested Genesys schema is missing or has invalid size")
+    if field.count != 1:
+        raise BundleError(f"{label}: expected one nested struct, found schema count {field.count}")
+
+    if field.is_inline:
+        if field.offset < 0 or field.offset + field.size > parent_schema.size:
+            raise BundleError(
+                f"{label}: inline member extends beyond parent schema "
+                f"(offset={field.offset:#x}, size={field.size:#x}, schema={parent_schema.size:#x})"
+            )
+        if field.size != child_schema.size:
+            raise BundleError(
+                f"{label}: inline member size does not match nested schema "
+                f"(field_size={field.size:#x}, nested_schema_size={child_schema.size:#x})"
+            )
+        return
+
+    if field.storage_ops == (VALUE_TYPE_POINTER,):
+        if field.offset < 0 or field.offset + 4 > parent_schema.size:
+            raise BundleError(
+                f"{label}: 32-bit pointer slot extends beyond parent schema "
+                f"(offset={field.offset:#x}, pointer_size=0x4, schema={parent_schema.size:#x})"
+            )
+        if field.size != child_schema.size:
+            raise BundleError(
+                f"{label}: declared pointed-to struct size does not match nested schema "
+                f"(field_size={field.size:#x}, nested_schema_size={child_schema.size:#x})"
+            )
+        return
+
+    raise BundleError(
+        f"{label}: unsupported nested struct storage path {field.storage_path}; "
+        f"raw_flags={field.flags:#04x}, slots={field.value_type_slots}"
+    )
+
+
 def _field_of_schema(type_db: TypeDatabase, parent_schema, child_schema_id: int, label: str):
     matches = []
     for field in type_db.all_fields(parent_schema):
@@ -423,20 +467,42 @@ def _resolve_torque_curve_bases(
     return array_pointer, point_bases, array_entry_offsets
 
 
-def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
+def _nested_base(
+    data: bytes,
+    parent_base: int,
+    field,
+    label: str,
+    *,
+    child_schema=None,
+    imports=(),
+) -> int:
     position = parent_base + field.offset
     storage_ops = field.storage_ops
     if not storage_ops:
-        return position
-    if storage_ops == (VALUE_TYPE_POINTER,):
-        pointer = _read_u32(data, position, label + " pointer")
-        if pointer == 0:
+        base = position
+    elif storage_ops == (VALUE_TYPE_POINTER,):
+        imported = next((item for item in imports if item.offset == position), None)
+        if imported is not None:
+            raise BundleError(
+                f"{label}: nested object is an external resource import "
+                f"({imported.resource_id:#018x}); resource-aware resolution is required"
+            )
+        base = _read_u32(data, position, label + " pointer")
+        if base == 0:
             raise BundleError(f"{label}: null Genesys pointer")
-        return pointer
-    raise BundleError(
-        f"{label}: nested object storage path {field.storage_path} is not supported "
-        f"by this object resolver (raw flags={field.flags:#04x})"
-    )
+    else:
+        raise BundleError(
+            f"{label}: nested object storage path {field.storage_path} is not supported "
+            f"by this object resolver (raw flags={field.flags:#04x})"
+        )
+
+    required_size = child_schema.size if child_schema is not None else field.size
+    if base < 0 or required_size <= 0 or base + required_size > len(data):
+        raise BundleError(
+            f"{label}: nested object [{base:#x}, {base + required_size:#x}) "
+            f"lies outside Genesys chunk 0 ({len(data):#x})"
+        )
+    return base
 
 
 def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
@@ -470,15 +536,25 @@ def _locate_handling_nodes(resource: Resource, type_db: TypeDatabase) -> dict[st
     data = resource.chunks[0]
     engine_field = _field_of_schema(type_db, root_schema, SCHEMA_ENGINE, "HandlingBehaviour.Engine")
     aero_field = _field_of_schema(type_db, root_schema, SCHEMA_AERO, "HandlingBehaviour.AerodynamicBehaviour")
-    engine_base = _nested_base(data, 0, engine_field, "Engine")
-    aero_base = _nested_base(data, 0, aero_field, "AerodynamicBehaviour")
     engine_schema = type_db.for_resource(engine_field.type_id)
     aero_schema = type_db.for_resource(aero_field.type_id)
     assert engine_schema is not None and aero_schema is not None
+    _validate_nested_struct_field(engine_field, root_schema, engine_schema, "HandlingBehaviour.Engine")
+    _validate_nested_struct_field(aero_field, root_schema, aero_schema, "HandlingBehaviour.AerodynamicBehaviour")
+    imports = resource.imports("<")
+    engine_base = _nested_base(
+        data, 0, engine_field, "Engine", child_schema=engine_schema, imports=imports
+    )
+    aero_base = _nested_base(
+        data, 0, aero_field, "AerodynamicBehaviour", child_schema=aero_schema, imports=imports
+    )
     power_field = _field_of_schema(type_db, engine_schema, SCHEMA_POWER_CURVE, "Engine.Power_curve")
-    power_base = _nested_base(data, engine_base, power_field, "Engine.Power_curve")
     power_schema = type_db.for_resource(power_field.type_id)
     assert power_schema is not None
+    _validate_nested_struct_field(power_field, engine_schema, power_schema, "Engine.Power_curve")
+    power_base = _nested_base(
+        data, engine_base, power_field, "Engine.Power_curve", child_schema=power_schema, imports=imports
+    )
     return {
         "data": data,
         "resource": resource,
@@ -498,19 +574,35 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
         raise BundleError("RaceCarPhysicalDefinition root does not match the supported schema")
     data = resource.chunks[0]
     physical_field = _schema_field(type_db, root_schema, HASH_PHYSICAL_DEFINITION, "RaceCarPhysicalDefinition.PhysicalDefinition")
-    if physical_field.offset < 0 or physical_field.offset + physical_field.size > root_schema.size:
-        raise BundleError("RaceCarPhysicalDefinition.PhysicalDefinition extends beyond its schema")
-    physical_base = _nested_base(data, 0, physical_field, "PhysicalDefinition")
-    physical_schema = type_db.for_resource(physical_field.type_id)
-    if physical_schema is None:
-        raise BundleError("PhysicalDefinition schema is missing")
+    physical_schema = type_db.for_resource(physical_field.type_id) if physical_field.type_id else None
+    _validate_nested_struct_field(
+        physical_field, root_schema, physical_schema,
+        "RaceCarPhysicalDefinition.PhysicalDefinition",
+    )
+    imports = resource.imports(endian)
+    physical_base = _nested_base(
+        data, 0, physical_field, "PhysicalDefinition",
+        child_schema=physical_schema, imports=imports,
+    )
     bodies_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES, "PhysicalDefinition.RigidBodies")
     count_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES_COUNT, "PhysicalDefinition.RigidBodiesCount")
     main_field = _schema_field(type_db, physical_schema, HASH_MAIN_RIGID_BODY_INDEX, "PhysicalDefinition.MainRigidBodyIndex")
-    if bodies_field.storage_ops != (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY) or bodies_field.size != 4 or bodies_field.offset < 0 or bodies_field.offset + 4 > physical_schema.size:
+    body_schema = type_db.for_resource(bodies_field.type_id) if bodies_field.type_id else None
+    if body_schema is None or body_schema.size <= 0:
+        raise BundleError("RigidBody element schema is missing or has invalid size")
+    if (
+        bodies_field.storage_ops != (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY)
+        or bodies_field.offset < 0
+        or bodies_field.offset + 4 > physical_schema.size
+    ):
         raise BundleError(
-            "PhysicalDefinition.RigidBodies requires pointer -> inline array storage; "
+            "PhysicalDefinition.RigidBodies requires a 32-bit pointer -> inline array slot; "
             f"found {bodies_field.storage_path} (flags={bodies_field.flags:#04x})"
+        )
+    if bodies_field.size != body_schema.size:
+        raise BundleError(
+            "PhysicalDefinition.RigidBodies element size does not match its Genesys schema "
+            f"(field_size={bodies_field.size:#x}, element_schema_size={body_schema.size:#x})"
         )
     linked_count = type_db.resolve_array_count_field(physical_schema, bodies_field)
     if linked_count.name_hash != HASH_RIGID_BODIES_COUNT or linked_count.offset != count_field.offset:
@@ -524,14 +616,18 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
         raise BundleError("PhysicalDefinition.RigidBodiesCount is not an in-schema inline uint16")
     if not main_field.is_inline or main_field.size != 4 or main_field.offset < 0 or main_field.offset + 4 > physical_schema.size:
         raise BundleError("PhysicalDefinition.MainRigidBodyIndex is not an in-schema inline int32")
-    bodies_pointer = _read_u32(data, physical_base + bodies_field.offset, "RigidBodies pointer", endian)
+    bodies_pointer_offset = physical_base + bodies_field.offset
+    if any(item.offset == bodies_pointer_offset for item in imports):
+        imported = next(item for item in imports if item.offset == bodies_pointer_offset)
+        raise BundleError(
+            "PhysicalDefinition.RigidBodies array is an external resource import "
+            f"({imported.resource_id:#018x}); resource-aware resolution is required"
+        )
+    bodies_pointer = _read_u32(data, bodies_pointer_offset, "RigidBodies pointer", endian)
     count = _read_u16(data, physical_base + count_field.offset, "RigidBodiesCount", endian)
     if physical_base + main_field.offset < 0 or physical_base + main_field.offset + 4 > len(data):
         raise BundleError("MainRigidBodyIndex lies outside Genesys chunk 0")
     main_index = struct.unpack_from(endian + "i", data, physical_base + main_field.offset)[0]
-    body_schema = type_db.for_resource(bodies_field.type_id)
-    if body_schema is None or body_schema.size <= 0:
-        raise BundleError("RigidBody element schema is missing or has invalid size")
     if not 1 <= count <= 64 or not 0 <= main_index < count:
         raise BundleError(f"invalid physical rigid-body array (count={count}, main_index={main_index})")
     mass_field = _schema_field(type_db, body_schema, HASH_RIGID_BODY_MASS, "RigidBody.Mass")
@@ -823,11 +919,13 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             child = type_db.for_resource(field.type_id) if field.type_id else None
             if not child or child.schema_id != SCHEMA_GEARBOX:
                 continue
-            if field.offset < 0 or field.offset + field.size > node["engine_schema"].size:
-                raise BundleError(f"{variant}: Engine.Gearbox member lies outside its schema")
-            if field.count != 1:
-                raise BundleError(f"{variant}: Engine.Gearbox member is an array; its dynamic layout is not yet supported")
-            base = _nested_base(data, node["engine_base"], field, "Engine.Gearbox")
+            _validate_nested_struct_field(
+                field, node["engine_schema"], child, f"{variant}: Engine.Gearbox"
+            )
+            base = _nested_base(
+                data, node["engine_base"], field, "Engine.Gearbox",
+                child_schema=child, imports=identity.handling_resource.imports(bundle.endian),
+            )
             diff = _schema_field(type_db, child, HASH_GEARBOX_DIFFERENTIAL, "Gearbox.Differential")
             if not diff.is_inline or diff.size != 4 or diff.offset < 0 or diff.offset + 4 > child.size:
                 raise BundleError(f"{variant}: Gearbox.Differential is not an in-schema inline float32 field")
