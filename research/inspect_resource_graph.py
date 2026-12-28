@@ -101,11 +101,13 @@ def _node_info(
 def _edge_kind(type_ids: set[int], local_count: int) -> str:
     if not local_count:
         return "missing_local"
-    if TYPE_OBJECT in type_ids:
+    if len(type_ids) > 1:
+        return "ambiguous_target_types"
+    if type_ids == {TYPE_OBJECT}:
         return "genesys_object"
-    if TYPE_CONVEX_HULL in type_ids:
+    if type_ids == {TYPE_CONVEX_HULL}:
         return "convex_hull"
-    if TYPE_GRAPHICS_SPEC in type_ids:
+    if type_ids == {TYPE_GRAPHICS_SPEC}:
         return "graphics_spec"
     return "other"
 
@@ -180,6 +182,9 @@ def _inspect_variant(
                 "resource_id": f"0x{imported.resource_id:016X}",
                 "edge_kind": _edge_kind(matched_types, len(local_matches)),
                 "local_resource_count": len(local_matches),
+                "target_type_ids": sorted(f"0x{value:03X}" for value in matched_types),
+                "target_streams": sorted({target.stream for target in local_matches}),
+                "ambiguous_target_type": len(matched_types) > 1,
                 "other_variant_resource_count": len(other_matches),
                 "targets": [
                     {
