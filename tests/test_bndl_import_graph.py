@@ -272,8 +272,8 @@ class BndlImportGraphTests(unittest.TestCase):
             ]))
             target_file = root / "targets.txt"
             target_file.write_text(
-                "# exact 64-bit ResourceIDs\\n"
-                "0x0100000000001234 # target\\n",
+                "# exact 64-bit ResourceIDs\n"
+                "0x0100000000001234 # target\n",
                 encoding="utf-8",
             )
             from research.inspect_bndl_import_graph import _read_target_id_file
