@@ -23,6 +23,8 @@ from .performance import (
     TIRE_PROFILE_VALUES,
     inspect_performance_layout,
     preview_custom_performance,
+    write_custom_performance,
+    verify_custom_performance_inspection,
 )
 
 
@@ -136,6 +138,11 @@ def _add_performance_arguments(parser: argparse.ArgumentParser) -> None:
 def cmd_plan(args: argparse.Namespace) -> int:
     hi, lo = _load_bundles(args)
     source_id = None if args.source_vehicle_id is None else args.source_vehicle_id
+    performance_spec = _performance_spec_from_args(args)
+    performance_layout = (
+        inspect_performance_layout(hi, lo, source_vehicle_id=source_id)
+        if performance_spec is not None else None
+    )
     report, id_map, _ = create_retarget_plan(
         hi,
         lo,
@@ -146,10 +153,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
     report["retarget_map_count"] = len(id_map)
     vehicle_configuration = _vehicle_configuration_from_args(args)
     report["vehicle_configuration_preview"] = vehicle_configuration.to_preview_dict()
-    performance_spec = _performance_spec_from_args(args)
     if performance_spec is not None:
         report["performance_preview"] = preview_custom_performance(performance_spec)
-        report["performance_physics_write"] = "not applied during dry-run"
+        report["performance_layout"] = performance_layout
+        report["performance_physics_write"] = {
+            "status": "not_applied_during_dry_run",
+            "write_ready": bool(performance_layout and performance_layout.get("write_ready")),
+            "blockers": [] if performance_layout is None else performance_layout.get("write_blockers", []),
+        }
     report["output_mode"] = "dry-run; no files written"
     _print_json(report)
     return 0
@@ -162,6 +173,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
         raise BundleError("both --hi and --lo source bundles must exist")
     hi, lo = _load_bundles(args)
     source_id = args.source_vehicle_id
+    performance_spec = _performance_spec_from_args(args)
+    performance_layout = (
+        inspect_performance_layout(hi, lo, source_vehicle_id=source_id)
+        if performance_spec is not None else None
+    )
     report, id_map, identities = create_retarget_plan(
         hi,
         lo,
@@ -170,7 +186,6 @@ def cmd_convert(args: argparse.Namespace) -> int:
     )
     source_id = report["source_vehicle_id"]
     donor_id = args.donor_vehicle_id if args.donor_vehicle_id is not None else source_id
-    performance_spec = _performance_spec_from_args(args)
     vehicle_configuration = _vehicle_configuration_from_args(args)
 
     report["input_paths"] = {"HI": str(hi_path), "LO": str(lo_path)}
@@ -178,6 +193,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
     report["vehicle_configuration_preview"] = vehicle_configuration.to_preview_dict()
     if performance_spec is not None:
         report["performance_preview"] = preview_custom_performance(performance_spec)
+        report["performance_layout"] = performance_layout
+        report["performance_physics_write"] = {
+            "status": "not_applied_during_dry_run",
+            "write_ready": bool(performance_layout and performance_layout.get("write_ready")),
+            "blockers": [] if performance_layout is None else performance_layout.get("write_blockers", []),
+        }
 
     if args.dry_run:
         report["addon_json_preview"] = build_addon_manifest(
@@ -193,14 +214,6 @@ def cmd_convert(args: argparse.Namespace) -> int:
         report["output_mode"] = "dry-run; no files written"
         _print_json(report)
         return 0
-
-    if performance_spec is not None:
-        raise BundleError(
-            "Custom performance writing is not integrated into the generic Addon Maker converter. "
-            "A separate V4.0.3 writer exists for a strict GT-R Egoist / U9X donor profile; it cannot be "
-            "applied automatically to another donor. Inspect this vehicle's HI/LO layout before creating "
-            "a vehicle-specific physics profile. No files were written."
-        )
 
     output_dir = Path(args.output)
     output_exists = output_dir.exists() or output_dir.is_symlink()
@@ -218,6 +231,18 @@ def cmd_convert(args: argparse.Namespace) -> int:
             raise BundleError("output directory must not contain either source HI/LO BNDL")
 
     output_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    if performance_spec is not None:
+        if performance_layout is None or not performance_layout.get("write_ready"):
+            blockers = [] if performance_layout is None else performance_layout.get("write_blockers", [])
+            raise BundleError(
+                "Custom physics write refused: the dynamic HI/LO inspector did not validate every required field. "
+                + ("; ".join(blockers) if blockers else "No write-ready physical layout was produced.")
+                + " No files were written."
+            )
+        report["performance_physics_write"] = write_custom_performance(
+            hi, lo, performance_spec, performance_layout, identities
+        )
 
     write_stats = apply_retarget_plan(hi, lo, id_map, identities)
 
@@ -258,6 +283,14 @@ def cmd_convert(args: argparse.Namespace) -> int:
             raise BundleError("HI resource count changed during conversion")
         if len(lo_readback.resources) != report["bundles"]["LO"]["resource_count"]:
             raise BundleError("LO resource count changed during conversion")
+
+        if performance_spec is not None:
+            saved_layout = inspect_performance_layout(
+                hi_readback, lo_readback, source_vehicle_id=args.vehicle_id
+            )
+            report["performance_physics_readback"] = verify_custom_performance_inspection(
+                saved_layout, report["performance_physics_write"]
+            )
 
         report["output_directory"] = str(output_dir.resolve())
         report["outputs"] = {
