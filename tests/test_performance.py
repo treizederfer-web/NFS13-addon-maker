@@ -5,6 +5,7 @@ from nfs13_addon_maker.bndl import Resource
 from nfs13_addon_maker.genesys import FieldSchema, TypeDatabase, TypeSchema, TYPE_OBJECT
 from nfs13_addon_maker.manifest import build_addon_manifest
 from nfs13_addon_maker.performance import (
+    VehicleConfigurationSpec,
     VehiclePerformanceSpec,
     build_torque_knots,
     preview_custom_performance,
@@ -19,6 +20,29 @@ from nfs13_addon_maker.performance import (
 class PerformanceModelTests(unittest.TestCase):
     def setUp(self):
         self.spec = VehiclePerformanceSpec(405, 475, 4000, 6400, 7000, 1740, 270)
+
+    def test_vehicle_configuration_defaults_and_is_preview_only(self):
+        configuration = VehicleConfigurationSpec()
+        configuration.validate()
+        self.assertEqual(configuration.vehicle_class, "inherit")
+        self.assertEqual(configuration.transmission, "RWD")
+        self.assertEqual(configuration.gear_count, 6)
+        self.assertEqual(configuration.tire_profile, "series_sport")
+        preview = configuration.to_preview_dict()
+        self.assertTrue(preview["categoryInheritsDonor"])
+        self.assertEqual(preview["status"], "PREVIEW_ONLY_NOT_WRITTEN_TO_BNDL")
+        self.assertFalse(preview["bndlApplied"])
+        self.assertEqual(configuration.to_manifest_profile()["application"], "preview_only")
+
+    def test_vehicle_configuration_rejects_unknown_values_and_gear_counts(self):
+        with self.assertRaisesRegex(ValueError, "vehicle_class"):
+            VehicleConfigurationSpec(vehicle_class="Luxury").validate()
+        with self.assertRaisesRegex(ValueError, "transmission"):
+            VehicleConfigurationSpec(transmission="4WD").validate()
+        with self.assertRaisesRegex(ValueError, "gear_count"):
+            VehicleConfigurationSpec(gear_count=9).validate()
+        with self.assertRaisesRegex(ValueError, "tire_profile"):
+            VehicleConfigurationSpec(tire_profile="slicks").validate()
 
     def test_torque_curve_preview_obeys_requested_peak_points(self):
         knots = build_torque_knots(self.spec)
