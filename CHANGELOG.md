@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0a8 — Genesys value-type and array indirection resolver
+
+- Decode the four ordered 2-bit Genesys value-type slots as value, pointer, array and offset operators instead of treating raw flags as a single pointer bit.
+- Resolve TorqueCurve storage from the declared operator chain. The inspector supports pointer → inline-struct array and pointer → array → chunk-local point pointers; point records are validated individually for bounds, alignment and duplicate addresses.
+- Resolve an array's count property from its owning GenesysType field-table pointer and verify that it identifies the declared TorqueCurveCount / RigidBodiesCount field.
+- Reject unsupported nested object storage paths and external resource-import-backed torque-point entries rather than assuming they are inline or chunk-local.
+- Keep physical mass inspection aligned with the actual RigidBodies pointer → inline-array schema.
+- Add synthetic regression coverage for descriptor decoding, count-property links, pointer arrays, inline arrays, external import rejection and duplicate point pointers.
+- GitHub Actions Python tests run #46 (`52234563539`): compileall succeeded and 58 tests passed.
+- Validation boundary: no real Supra 122682 HI/LO run or in-game ADDON test is included in this release. The V4 identity graph remains a separate portability blocker; no-donor FROM SCRATCH construction is still an architecture target, not an implemented feature.
+
 ## 0.2.0a7 — Reopen existing ADDON and update performance data
 - Added `Ouvrir un ADDON déjà généré` to the GUI. It validates addon.json and the matching HI/LO pair, restores the existing identity/metadata and preloads the latest saved seven-field technical sheet when present.
 - Added the GUI action `3. Mettre à jour les stats` and CLI command `update-addon --addon-dir ...`; it modifies the existing ADDON's physical HI/LO data without performing a second identity retarget.
