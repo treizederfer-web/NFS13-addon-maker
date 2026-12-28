@@ -8,9 +8,11 @@ The current technical-sheet preview accepts: peak power, peak torque, peak torqu
 
 ## Creation modes
 
-The future GUI has two source modes: **REPLACE → ADDON** (third-party HI/LO pair) and **FROM SCRATCH** (a native game HI/LO pair selected as donor). These modes must share source validation, identity retargeting, physics profile matching, staged writes, read-back and report generation. FROM SCRATCH is donor-based cloning, not zero-resource synthesis.
+The target GUI has two source modes: **REPLACE → ADDON** (third-party HI/LO pair) and **FROM SCRATCH** (a native game HI/LO pair selected as donor). Both must share source validation, identity retargeting, physical inspection, staged writes, read-back and report generation. FROM SCRATCH is donor-based cloning, not zero-resource synthesis.
 
-Physics availability is determined by the verified donor fingerprint, not simply by the selected GUI mode. The V4.0.3 writer remains a restricted GT-R Egoist / U9X calibration profile; it is not a universal technical-specification writer. A native donor without a matching registered profile remains inspect-only for custom physics. The full UI/backend design is in [CREATION_MODES_DESIGN.md](CREATION_MODES_DESIGN.md). This architecture is documented but not yet implemented in v0.2.0a5.
+The custom-physics writer is no longer gated by a donor fingerprint. It is gated by the *actual Genesys layout* found in both supplied BNDLs: each required scalar, torque curve, nested inline tangent XY, gearbox final-drive field, aerodynamic speed field and rigid-body mass must be unambiguously resolved and pass bounds/overlap checks. HI and LO use their own detected offsets. An unknown or ambiguous layout remains inspection-only and is refused.
+
+The writer API is mode-independent. However, the current v0.2.0a6 GUI/executor still only implements REPLACE → ADDON. Native vehicle discovery, source-pair selection and the FROM SCRATCH executor remain future work. The two-mode design is documented in [CREATION_MODES_DESIGN.md](CREATION_MODES_DESIGN.md).
 
 ## Pipeline
 
@@ -22,15 +24,18 @@ Physics availability is determined by the verified donor fingerprint, not simply
 6. **Generate presentation data from the read-back model.** Derive display HP, top speed, 0–100, and NFS13Fix Rollout ratings from that same final model. Never accept independent user overrides for those presentation fields in the normal workflow.
 7. **Report assumptions and validation.** Include inputs, assumptions, derived values, read-back values, and any in-game calibration residuals in the conversion report.
 
-## Current implementation boundary (v0.2.0a5)
+## Current implementation boundary (v0.2.0a6)
 
-- The standard converter retargets the verified PC REPLACE identity graph and packages `addon.json`; it preserves the source handling and physical-definition data.
-- The single-source specification model and three-knot Hermite calculator are implemented for preview. They do not serialize changes in the generic converter or write display stats.
-- `inspect-performance` is a read-only probe for both HI and LO. It reports power-curve scalars, torque-point bytes, tangent blocks, candidate float-pair positions, gearbox final drive, aero speed fields and rigid-body masses.
-- A separate V4.0.3 writer has been validated for a strict GT-R Egoist / U9X donor profile. It is fingerprinted to that donor's curve, gearbox and mass data and is not a generic writer for vehicles such as the S2000 AP2.
-- `convert` therefore still refuses a custom-performance sheet until the donor-specific layout and physics model have been integrated and validated. A regular identity-retarget conversion without a custom-performance sheet remains available.
-- Manual display-stat injection was removed from the manifest builder. It cannot accept standalone `displayStats`, so there is no second manual source of performance numbers.
-- The 0–100 acceleration and seven Rollout ratings remain ungenerated until a physics model can be compared with repeatable in-game measurements.
+- The technical sheet accepts peak power, peak torque and its RPM, peak-power RPM, redline, curb mass and target speed. The curve model builds three Hermite knots; the initial low-RPM torque is assumed to be 70% of peak torque.
+- `inspect-performance` remains read-only. It resolves the true nested `Point2D.XY` schema member inside `TangentIn` and `TangentOut`, separately for HI and LO. It also exposes absolute offsets for power-curve scalar floats, aero speed fields, every detected gearbox final drive and every rigid-body mass.
+- The inspector declares `write_ready` only when both variants have a complete, supported, non-overlapping field layout. It reports blockers for missing/ambiguous tangent schemas, insufficient curve points, invalid mass/speed/final-drive values, field overlaps and HI/LO count mismatch.
+- `convert` inspects the original source pair before retargeting IDs, then uses those per-file offsets to write the custom physics into the in-memory resource copies. The generated torque-point count is preserved; the new curve is sampled at the donor's existing points.
+- The writer proportionally scales all donor rigid-body masses to the requested total, scales DesignTopSpeed and BoostTopSpeed by the requested/donor DesignTopSpeed ratio, and scales each discovered Gearbox.Differential inversely by that ratio. These are explicit, donor-preserving approximations. They do not constitute a complete engine/drivetrain/aero simulation.
+- The output is reopened and re-inspected. Read-back verifies all five Power_curve scalar values, every torque XY and tangent pair, each rigid-body mass and total, both aero speed values and every gearbox final drive. Publication is refused if the checks fail.
+- No donor ID, resource hash, GT-R-specific offset or rigid-body count is embedded in the writer. Eligibility comes from schema resolution in the actual HI/LO pair, not from a per-car physics profile.
+- This does not make the entire converter universal by itself: the existing identity-retargeter still validates its current VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec resource graph and child-resource relationships. A vehicle pair that fails identity retargeting is still rejected.
+- The GUI's current source path is REPLACE → ADDON. The writer API is mode-independent, but native-donor enumeration and FROM SCRATCH execution are not yet implemented.
+- Transmission type, gear count, gear/shift thresholds, tyre grip, downforce, 0–100 and Rollout are not changed by the seven-field writer. Manual display-stat injection remains removed; these derived presentation values require a later calibrated model and repeatable in-game measurements.
 
 ## GT-R research anchors (not universal layouts)
 
