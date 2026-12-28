@@ -191,3 +191,24 @@ Adopt two true modes with one shared typed resource-graph engine:
 - A runtime fallback vehicle, if the current NFS13Fix manifest/runtime requires one, is a separate optional safety behavior and must never be used to provide missing physics/model/resources.
 
 Current implementation is still v0.2.0a8: REPLACE conversion is restricted by its V4 identity graph; physical inspection now has descriptor-driven TorqueCurve reading, but the Supra HI/LO pair still needs to be rerun to confirm its concrete storage variant; existing-ADDON reopen/update exists in code but has no real user package update test. The no-donor FROM SCRATCH resource builder and asset importer do not exist yet. Do not claim universal portability or FROM SCRATCH support until these stages have real tests and game validation.
+
+
+## 2026-12-28 — Contrat ADDON commun et cible runtime confirmée
+
+Les deux modes convergent vers un **même package ADDON autonome** et un même contrat consommé par NFS13Fix Plus :
+
+- **REPLACE → ADDON** copie/transforme le graphe vehicle-owned du véhicule source sélectionné. Toute ressource partagée/globalement référencée doit être classée par preuves ; un donor vehicle ne doit jamais fournir les ressources manquantes.
+- **FROM SCRATCH** génère toutes les ressources véhicule-owned à partir des schémas et des actifs, sans BNDL ni identité de voiture de référence.
+- **Package** : métadonnées déclaratives, bundles HI/LO, intégrité, dépendances game-shared prouvées et catalogue de ressources si le runtime en a besoin.
+- **NFS13Fix Plus** : Package Registry + Resource Resolver + Native Game Adapter. Il découvre les dossiers au démarrage et charge chaque package par le même code générique ; aucune nouvelle voiture ne doit exiger une mise à jour du plugin.
+
+Ne pas figer le schéma v2 tant que l'audit n'a pas établi la relation entre les clés runtime 32 bits, le contexte du véhicule, les ResourceID 64 bits, types, streams et variantes HI/LO. Le catalogue peut être dérivé au chargement uniquement si cette relation est non ambiguë et validable ; sinon il doit être généré par Addon Maker et inclus au package.
+
+Le champ legacy donorVehicleId reste nécessaire au runtime actuel. Ne pas le rendre facultatif en avance : le code courant copie des VehicleList rows depuis un donneur et retry des recherches de ressources avec des clés donneur. La compatibilité v1 doit être une étape de migration distincte de la prise en charge réelle des packages autonomes.
+
+La conception détaillée et l'inventaire runtime sont dans :
+- §research/GENERIC_PACKAGE_CONTRACT_DESIGN.md§ (Addon Maker)
+- §docs/GENERIC_ADDON_RUNTIME_ARCHITECTURE.md§ (NFS13Fix Plus)
+- §contexte/HANDOFF_NFS13_PROJECTS.md§ (handoff maître).
+
+**Statut :** architecture acceptée ; documents mis à jour ; aucune fonctionnalité runtime donorless ni retargeter universel n'est encore déclarée terminée.
