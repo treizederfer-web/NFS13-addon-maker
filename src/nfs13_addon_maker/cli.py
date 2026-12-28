@@ -14,7 +14,7 @@ from . import __version__
 from .addon_project import load_existing_addon
 from .bndl import Bundle, BundleError, bundle_summary
 from .decompiled import inspect_decompiled_vehicle
-from .manifest import build_addon_manifest, write_addon_manifest
+from .manifest import build_addon_manifest, build_custom_performance_metadata, write_addon_manifest
 from .retarget import apply_retarget_plan, create_retarget_plan, verify_retargeted_bundle
 from .performance import (
     VehicleConfigurationSpec,
@@ -212,6 +212,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
             description=args.description,
             year=args.year,
             vehicle_configuration=vehicle_configuration,
+            custom_performance=build_custom_performance_metadata(
+                performance_spec, vehicle_configuration
+            ),
         )
         report["output_mode"] = "dry-run; no files written"
         _print_json(report)
@@ -257,6 +260,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
         description=args.description,
         year=args.year,
         vehicle_configuration=vehicle_configuration,
+        custom_performance=build_custom_performance_metadata(
+            performance_spec, vehicle_configuration
+        ),
     )
     report["addon_json"] = manifest
     report["resource_write"] = write_stats
@@ -273,6 +279,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
         lo_out = temp_dir / f"VEH_{args.vehicle_id}_LO.BNDL"
         hi.save(hi_out, verify=True)
         lo.save(lo_out, verify=True)
+        manifest["custom_performance"]["bundle_sha256"] = {
+            "HI": _sha256(hi_out),
+            "LO": _sha256(lo_out),
+        }
+        report["addon_json"] = manifest
         addon_path = write_addon_manifest(temp_dir / "addon.json", manifest)
 
         hi_readback = Bundle.open(hi_out)
@@ -329,6 +340,31 @@ def cmd_update_addon(args: argparse.Namespace) -> int:
     spec = _performance_spec_from_args(args)
     if spec is None:
         raise ValueError("update-addon requires all seven custom performance fields")
+
+    manifest = project["manifest"]
+    saved_custom = project.get("custom_performance") or {}
+    preview = project["report"].get("vehicle_configuration_preview", {})
+    if not isinstance(preview, dict):
+        preview = {}
+    configuration = VehicleConfigurationSpec(
+        vehicle_class=manifest.get("vehicleClass", "inherit"),
+        transmission=(
+            args.transmission
+            if args.transmission is not None
+            else saved_custom.get("transmission", preview.get("transmission", "RWD"))
+        ),
+        gear_count=(
+            args.gear_count
+            if args.gear_count is not None
+            else saved_custom.get("gear_count", preview.get("gearCount", 6))
+        ),
+        tire_profile=(
+            args.tire_profile
+            if args.tire_profile is not None
+            else saved_custom.get("tire_profile", preview.get("tireProfile", "series_sport"))
+        ),
+    )
+    configuration.validate()
 
     root = project["directory"]
     vehicle_id = project["vehicle_id"]
@@ -387,8 +423,21 @@ def cmd_update_addon(args: argparse.Namespace) -> int:
         staged_hi = stage / hi_path.name
         staged_lo = stage / lo_path.name
         staged_report = stage / "conversion-report.json"
+        staged_manifest = stage / "addon.json"
         hi.save(staged_hi, verify=True)
         lo.save(staged_lo, verify=True)
+
+        updated_manifest = dict(project["manifest"])
+        updated_manifest["custom_performance"] = build_custom_performance_metadata(
+            spec,
+            configuration,
+            bundle_sha256={
+                "HI": _sha256(staged_hi),
+                "LO": _sha256(staged_lo),
+            },
+        )
+        write_addon_manifest(staged_manifest, updated_manifest)
+        report["addon_json"] = updated_manifest
 
         hi_readback, lo_readback = Bundle.open(staged_hi), Bundle.open(staged_lo)
         saved_layout = inspect_performance_layout(
@@ -410,7 +459,11 @@ def cmd_update_addon(args: argparse.Namespace) -> int:
             "bytes": staged_lo.stat().st_size,
             "sha256": _sha256(staged_lo),
         }
-        outputs.setdefault("addon_json", {"path": "addon.json", "preserved": True})
+        outputs["addon_json"] = {
+            "path": staged_manifest.name,
+            "bytes": staged_manifest.stat().st_size,
+            "sha256": _sha256(staged_manifest),
+        }
         report["outputs"] = outputs
         validation = dict(report.get("validation") or {})
         validation["bndl_readback"] = "PASS"
@@ -426,7 +479,7 @@ def cmd_update_addon(args: argparse.Namespace) -> int:
         _publish_existing_addon_update(
             stage,
             root,
-            (hi_path.name, lo_path.name, staged_report.name),
+            (hi_path.name, lo_path.name, staged_manifest.name, staged_report.name),
         )
     except Exception:
         backup = stage / "backup"
@@ -444,7 +497,7 @@ def _publish_existing_addon_update(
     addon_root: Path,
     filenames: tuple[str, ...],
 ) -> None:
-    """Replace only the HI/LO pair and report, with rollback; keep manifest/assets intact."""
+    """Replace HI/LO, manifest and report with rollback; keep unrelated assets intact."""
     backup = stage / "backup"
     backup.mkdir()
     backed_up: list[str] = []
@@ -629,6 +682,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     update_addon.add_argument("--addon-dir", required=True, help="existing ADDON folder containing addon.json and HI/LO BNDLs")
     _add_performance_arguments(update_addon)
+    update_addon.add_argument("--transmission", choices=TRANSMISSION_VALUES, default=None)
+    update_addon.add_argument("--gear-count", type=int, choices=range(4, 9), default=None)
+    update_addon.add_argument("--tire-profile", choices=TIRE_PROFILE_VALUES, default=None)
     update_addon.set_defaults(func=cmd_update_addon)
     return parser
 
