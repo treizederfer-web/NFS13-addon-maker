@@ -146,7 +146,7 @@ def main() -> int:
         wraplength=900,
     ).grid(row=6, column=0, columnspan=4, sticky="w", pady=(2, 0))
 
-    performance_box = ttk.LabelFrame(outer, text="Aperçu de performances — fiche technique unique", padding=10)
+    performance_box = ttk.LabelFrame(outer, text="Performances personnalisées — fiche technique unique", padding=10)
     performance_box.pack(fill="x", pady=(0, 8))
     performance_box.columnconfigure(1, weight=1)
     performance_box.columnconfigure(3, weight=1)
@@ -190,10 +190,11 @@ def main() -> int:
     ttk.Label(
         performance_box,
         text=(
-            "Laisse les 7 champs moteur/châssis numériques vides pour conserver la physique du REPLACE. "
-            "La catégorie est enregistrée dans addon.json ; Transmission, Vitesses et Pneus apparaissent "
-            "uniquement dans le rapport preview. Aucun BNDL ni paramètre physique "
-            "n'est modifié. La courbe Hermite demeure elle aussi un aperçu mathématique."
+            "Laisse les 7 champs numériques vides pour conserver la physique du REPLACE. "
+            "S'ils sont tous renseignés, Générer l'ADDON applique le writer dynamique uniquement si "
+            "l'inspecteur confirme les champs requis dans HI et LO. "
+            "La catégorie est enregistrée dans addon.json ; Transmission, nombre de vitesses et pneus "
+            "restent des aperçus et ne sont pas écrits. Le 0–100 et le Rollout restent inchangés."
         ),
         wraplength=900,
         justify="left",
@@ -439,7 +440,7 @@ def main() -> int:
             missing = [key for key, _ in performance_fields if not fields[key].get().strip()]
             if missing:
                 raise ValueError(
-                    "Pour prévisualiser les performances custom, complète toute la fiche technique. "
+                    "Pour écrire les performances custom, complète toute la fiche technique. "
                     "Champs manquants : " + ", ".join(missing)
                 )
             for key, option in performance_fields:
