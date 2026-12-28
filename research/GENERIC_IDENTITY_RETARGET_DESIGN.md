@@ -114,3 +114,29 @@ Until that report is examined, production `retarget.py` remains unchanged and co
 ## Deferred work
 
 This design does not implement FROM SCRATCH BND2/Genesys construction, model/material/texture import, or the deferred Forza Game Porter. Those remain separate milestones after generic REPLACE → ADDON identity conversion is safely validated.
+
+
+## Candidate ResourceID pool collision check
+
+A second read-only helper, `research/check_resource_id_pool.py`, checks a proposed low32 allocation interval across every 32-bit namespace prefix present in a typed HI/LO graph. It scans BND2 headers and resource tables only, including mods under the selected game root, and emits every exact full-ResourceID collision. Namespace prefixes are derived from the graph; callers do not have to guess them.
+
+For the current Supra 122682 graph:
+- 57 typed nodes in HI and 57 in LO;
+- four full ResourceID namespace prefixes: `0x01000000`, `0x01000002`, `0x01010001`, `0x01020001`;
+- 55 distinct low32 values across those nodes;
+- 50 distinct own GameChangerID values (the VehicleComponent and RaceCarPhysicalDefinition roots share the primary value), plus five Hull low32 values.
+
+A conservative 55-ID block beginning at the chosen ADDON VehicleID therefore checks 55 × 4 = 220 full ResourceIDs. This is a pool inventory only. Global ownership classification must still decide which graph resources should actually receive new IDs, and a no-collision result only covers the BNDL files successfully scanned under the supplied root.
+
+Example for the current candidate target ID 2000000100:
+
+```powershell
+$env:PYTHONPATH = "src"
+python .\research\check_resource_id_pool.py `
+  --bndl-root "D:\EA\Need for Speed(TM) Most Wanted" `
+  --resource-graph-report .\supra-resource-graph-report.json `
+  --start-id 2000000100 --count 55 `
+  --output .\supra-candidate-resource-id-pool-v1.json
+```
+
+The command is diagnostic; no allocator or BNDL writer consumes this report yet.
