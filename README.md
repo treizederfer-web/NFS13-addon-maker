@@ -1,6 +1,6 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a6 — schema-driven dynamic physics writer**
+**Version 0.2.0a7 — reopen ADDON and update performance data**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
@@ -25,6 +25,10 @@ This first release is intentionally conservative. It implements the *identity-re
 - The converter reopens both generated BNDLs and re-inspects the physics. It verifies the curve points/tangents, scalar values, individual masses and total mass, aero speed fields and every gearbox final drive before publishing the ADDON folder.
 - Adds an ADDON category selector (inherit donor by default) and preview metadata for transmission, forward-gear count and tyre/grip profile. The category is stored in `addon.json`; transmission, gear count and tyre profile appear only in the dry-run/conversion report. None of these settings are applied to the BNDL or consumed by the current NFS13Fix runtime.
 - The GUI adds **Inspecter le layout physique** and routes a complete custom technical sheet from **2. Générer l'ADDON** into the dynamic HI/LO writer. Writing is enabled only when the inspector resolves every required field unambiguously in both variants.
+- Adds **Ouvrir un ADDON déjà généré…** to reopen an Addon Maker folder, restore its manifest and metadata, and preload the last saved seven-field technical sheet when present.
+- Adds **3. Mettre à jour les stats** plus the CLI command `update-addon --addon-dir ...`; it modifies the existing ADDON's physical HI/LO data without performing a second identity retarget.
+- The targeted updater publishes only the new HI/LO pair and `conversion-report.json`; `addon.json`, model/texture assets and unrelated user files remain untouched. Existing HI/LO/report files are staged for rollback if publication fails.
+- Read-only physical root discovery is independent from the V4 five-child identity-retarget requirement. That makes inspection possible on more vehicle layouts; it does not yet broaden the identity converter's supported graph.
 
 Unknown resources, meshes, Renderables, Model keys, materials and texture keys are preserved. This release does **not** indiscriminately retarget every resource whose ID happens to be near the replaced vehicle ID.
 
@@ -43,7 +47,7 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 
 These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
 
-The planned two-mode architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE conversion from native-donor FROM SCRATCH creation while keeping one shared conversion engine. The dynamic writer is mode-independent, but the current v0.2.0a6 GUI still implements REPLACE → ADDON only; native-donor discovery and FROM SCRATCH execution remain to be implemented.
+The planned two-mode architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE conversion from native-donor FROM SCRATCH creation while keeping one shared conversion engine. The current v0.2.0a7 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON; native-donor discovery and FROM SCRATCH execution remain to be implemented.
 
 ## Custom-performance writer
 
@@ -106,13 +110,35 @@ The GUI no longer asks for display HP / top speed / 0–100 or Rollout ratings. 
 
 The ADDON identity section also offers `Hériter du donneur` (default), `Exotic`, `Sports`, `Muscle`, `Race`, `SUV` and `Everyday`. The performance preview offers RWD/AWD/FWD, 4–8 gears (default 6), and Série/Sport, Super-Sport or Hypercar/Track tyre profiles. The class choice is stored as `vehicleClass` in `addon.json`. Transmission, gear count and tyre profile are shown only in `vehicle_configuration_preview` in the dry-run/conversion report; they are not written into the manifest or HI/LO BNDLs and are not applied by the current game runtime.
 
-The GUI calls the same CLI engine for both dry-run and conversion; it does not contain a separate retargeting implementation.
+The GUI calls the same CLI engine for dry-run, conversion and targeted existing-ADDON updates; it does not contain a separate retargeting or physics writer implementation.
 
 In the GUI, the optional **Générer directement dans le dossier mods de NFS13Fix** checkbox directs the final output to the selected `mods` directory. The default is `<game root>\mods`; use **Parcourir…** beside the mods path if your NFS13Fix setup uses a different folder. The converter writes the ADDON directly to that final destination (no intermediate copy) and creates the `mods` directory if needed.
 
 The checkbox **Mettre à jour un ADDON existant** is unchecked by default. When enabled, the GUI asks for confirmation before replacing the complete destination folder. Replacement is allowed only when the existing folder has an `addon.json`, matching HI/LO BNDL filenames, and the same `vehicleId` as the requested update. New BNDLs are written and read back in a sibling temporary folder before the old folder is moved aside and the new folder is published; the old folder is restored if publication fails. Any extra files placed manually in the ADDON folder are also removed on successful replacement, so keep such files elsewhere.
 
 CLI users can request the same operation with `convert ... --overwrite`. Without that flag, an existing destination remains protected.
+
+## Reopen and update the performance of an existing ADDON
+
+To change a vehicle you have already generated, press **Ouvrir un ADDON déjà généré…** and choose its package folder (the folder containing `addon.json` and the matching HI/LO BNDLs). The GUI restores its vehicle ID, model metadata, configuration preview and the last saved seven-field technical sheet when the conversion report contains one. Edit the values and press **3. Mettre à jour les stats**.
+
+The targeted update does not repeat REPLACE → ADDON identity retargeting and does not replace the complete folder. It stages the new HI/LO pair, reopens and verifies it, then replaces only HI, LO and `conversion-report.json`. `addon.json`, assets and other user files are preserved. Older ADDON folders without a saved technical sheet can still be opened; enter all seven values manually before updating.
+
+CLI equivalent:
+
+```powershell
+.\\run.ps1 update-addon `
+    --addon-dir "D:\\Path\\To\\ADDON_SKYLINE_2027" `
+    --power-hp 405 `
+    --peak-torque-nm 475 `
+    --peak-torque-rpm 4000 `
+    --peak-power-rpm 6400 `
+    --redline-rpm 7000 `
+    --mass-kg 1740 `
+    --top-speed-kmh 270
+```
+
+The previous technical sheets are retained under `performance_update_history` in the conversion report.
 
 ## Example: inspect a replacement vehicle
 
