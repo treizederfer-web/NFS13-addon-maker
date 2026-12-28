@@ -32,7 +32,7 @@ class PerformanceModelTests(unittest.TestCase):
         self.assertTrue(preview["categoryInheritsDonor"])
         self.assertEqual(preview["status"], "PREVIEW_ONLY_NOT_WRITTEN_TO_BNDL")
         self.assertFalse(preview["bndlApplied"])
-        self.assertEqual(configuration.to_manifest_profile()["application"], "preview_only")
+        self.assertEqual(configuration.to_preview_profile()["application"], "preview_only")
 
     def test_vehicle_configuration_rejects_unknown_values_and_gear_counts(self):
         with self.assertRaisesRegex(ValueError, "vehicle_class"):
