@@ -196,9 +196,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
     if performance_spec is not None:
         raise BundleError(
-            "Custom performance values are preview-only in this release. The read-only layout probe must "
-            "first confirm the inline Point2DWithTangents storage in both HI and LO. No files were written. "
-            "Remove the seven performance inputs to generate a standard donor-physics ADDON."
+            "Custom performance writing is not integrated into the generic Addon Maker converter. "
+            "A separate V4.0.3 writer exists for a strict GT-R Egoist / U9X donor profile; it cannot be "
+            "applied automatically to another donor. Inspect this vehicle's HI/LO layout before creating "
+            "a vehicle-specific physics profile. No files were written."
         )
 
     output_dir = Path(args.output)
