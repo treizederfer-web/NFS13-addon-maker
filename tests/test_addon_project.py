@@ -248,7 +248,10 @@ class ExistingAddonProjectTests(unittest.TestCase):
 
             self.assertEqual((root / hi_name).read_bytes(), b"new HI")
             self.assertEqual((root / lo_name).read_bytes(), b"new LO")
-            self.assertIn('"new": true', (root / "addon.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                json.loads((root / "addon.json").read_text(encoding="utf-8")),
+                {"custom_performance": {"new": True}},
+            )
             self.assertEqual((root / "conversion-report.json").read_text(encoding="utf-8"), '{"new":true}')
             self.assertFalse(stage.exists())
 
