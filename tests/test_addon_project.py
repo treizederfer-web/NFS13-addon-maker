@@ -223,6 +223,62 @@ class ExistingAddonProjectTests(unittest.TestCase):
             self.assertEqual((assets / "custom_texture.bin").read_bytes(), b"keep this")
             self.assertFalse(stage.exists())
 
+
+    def test_update_publication_replaces_manifest_with_bundles_and_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "ADDON_TEST"
+            root.mkdir()
+            hi_name = "VEH_2000000100_HI.BNDL"
+            lo_name = "VEH_2000000100_LO.BNDL"
+            (root / hi_name).write_bytes(b"old HI")
+            (root / lo_name).write_bytes(b"old LO")
+            (root / "addon.json").write_text('{"custom_performance":{"old":true}}', encoding="utf-8")
+            (root / "conversion-report.json").write_text('{"old":true}', encoding="utf-8")
+            stage = root / ".stage"
+            stage.mkdir()
+            (stage / hi_name).write_bytes(b"new HI")
+            (stage / lo_name).write_bytes(b"new LO")
+            (stage / "addon.json").write_text('{"custom_performance":{"new":true}}', encoding="utf-8")
+            (stage / "conversion-report.json").write_text('{"new":true}', encoding="utf-8")
+
+            _publish_existing_addon_update(
+                stage, root,
+                (hi_name, lo_name, "addon.json", "conversion-report.json"),
+            )
+
+            self.assertEqual((root / hi_name).read_bytes(), b"new HI")
+            self.assertEqual((root / lo_name).read_bytes(), b"new LO")
+            self.assertIn('"new": true', (root / "addon.json").read_text(encoding="utf-8"))
+            self.assertEqual((root / "conversion-report.json").read_text(encoding="utf-8"), '{"new":true}')
+            self.assertFalse(stage.exists())
+
+    def test_update_publication_restores_manifest_when_staged_manifest_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "ADDON_TEST"
+            root.mkdir()
+            hi_name = "VEH_2000000100_HI.BNDL"
+            lo_name = "VEH_2000000100_LO.BNDL"
+            old_manifest = '{"vehicleId":2000000100,"custom_performance":{"old":true}}'
+            (root / hi_name).write_bytes(b"old HI")
+            (root / lo_name).write_bytes(b"old LO")
+            (root / "addon.json").write_text(old_manifest, encoding="utf-8")
+            stage = root / ".stage"
+            stage.mkdir()
+            (stage / hi_name).write_bytes(b"new HI")
+            (stage / lo_name).write_bytes(b"new LO")
+
+            with self.assertRaisesRegex(BundleError, "staged ADDON update is missing addon.json"):
+                _publish_existing_addon_update(
+                    stage, root,
+                    (hi_name, lo_name, "addon.json"),
+                )
+
+            self.assertEqual((root / hi_name).read_bytes(), b"old HI")
+            self.assertEqual((root / lo_name).read_bytes(), b"old LO")
+            self.assertEqual((root / "addon.json").read_text(encoding="utf-8"), old_manifest)
+            self.assertFalse(stage.exists())
+
+
     def test_update_publication_rolls_back_both_bundles_if_staging_is_incomplete(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "ADDON_TEST"
