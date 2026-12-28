@@ -22,6 +22,12 @@ SCHEMA_VEHICLE_COMPONENT = 0x2AA1
 SCHEMA_RACE_CAR_PHYSICAL_DEFINITION = 0x279D
 SCHEMA_HANDLING_BEHAVIOUR = 0x2834
 
+VALUE_TYPE_VALUE = 0
+VALUE_TYPE_POINTER = 1
+VALUE_TYPE_ARRAY = 2
+VALUE_TYPE_OFFSET = 3
+
+
 
 @dataclass(slots=True)
 class FieldSchema:
@@ -35,6 +41,37 @@ class FieldSchema:
     alignment: int
     flags: int
     index: int
+
+    @property
+    def value_type_slots(self) -> tuple[int, int, int, int]:
+        """Return the four ordered 2-bit Genesys value-type slots."""
+        return tuple((self.flags >> shift) & 0x03 for shift in (0, 2, 4, 6))
+
+    @property
+    def storage_ops(self) -> tuple[int, ...]:
+        """Return active storage operators, stopping at the first VALUE slot."""
+        slots = self.value_type_slots
+        terminator = slots.index(VALUE_TYPE_VALUE) if VALUE_TYPE_VALUE in slots else len(slots)
+        return slots[:terminator]
+
+    @property
+    def storage_path(self) -> str:
+        labels = {
+            VALUE_TYPE_POINTER: "pointer",
+            VALUE_TYPE_ARRAY: "array",
+            VALUE_TYPE_OFFSET: "offset",
+        }
+        return "inline" if not self.storage_ops else " -> ".join(
+            labels.get(op, f"unknown({op})") for op in self.storage_ops
+        )
+
+    @property
+    def starts_with_pointer(self) -> bool:
+        return bool(self.storage_ops) and self.storage_ops[0] == VALUE_TYPE_POINTER
+
+    @property
+    def is_inline(self) -> bool:
+        return not self.storage_ops
 
 
 @dataclass(slots=True)
