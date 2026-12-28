@@ -307,6 +307,19 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
             target_signature,
         )
 
+    def logical_edge_key(
+        edge: dict[str, Any],
+        resource_id_map: dict[str, str] | None = None,
+    ) -> tuple:
+        resource_id_map = resource_id_map or {}
+        return (
+            normalize_resource_id(edge["owner_resource_id"], resource_id_map),
+            edge["offset"],
+            normalize_resource_id(edge["resource_id"], resource_id_map),
+            edge["edge_kind"],
+            tuple(sorted(edge.get("target_type_ids", []))),
+        )
+
     def edge_rows(edge_keys: set[tuple]) -> list[dict[str, Any]]:
         return [
             {
@@ -321,6 +334,35 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
             in sorted(edge_keys)
         ]
 
+    def logical_edge_rows(edge_keys: set[tuple]) -> list[dict[str, Any]]:
+        return [
+            {
+                "owner_resource_id": owner,
+                "offset": offset,
+                "resource_id": target,
+                "edge_kind": kind,
+                "target_type_ids": target_type_ids,
+            }
+            for owner, offset, target, kind, target_type_ids in sorted(edge_keys)
+        ]
+
+    def node_stream_map(
+        report: dict[str, Any],
+        resource_id_map: dict[str, str] | None = None,
+    ) -> dict[tuple[str, str], tuple[int, ...]]:
+        resource_id_map = resource_id_map or {}
+        streams_by_node: dict[tuple[str, str], list[int]] = {}
+        for node in report["nodes"]:
+            key = (
+                normalize_resource_id(node["resource_id"], resource_id_map),
+                node["type_id"],
+            )
+            streams_by_node.setdefault(key, []).append(node["stream"])
+        return {
+            key: tuple(sorted(streams))
+            for key, streams in streams_by_node.items()
+        }
+
     hi_edges = {edge_key(edge) for edge in hi["edges"]}
     lo_edges = {edge_key(edge) for edge in lo["edges"]}
     hi_ids_normalized = {
@@ -331,6 +373,25 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
         edge_key(edge, hi_to_lo_root_ids)
         for edge in hi["edges"]
     }
+    hi_logical_edges_normalized = {
+        logical_edge_key(edge, hi_to_lo_root_ids)
+        for edge in hi["edges"]
+    }
+    lo_logical_edges = {logical_edge_key(edge) for edge in lo["edges"]}
+
+    hi_stream_map = node_stream_map(hi, hi_to_lo_root_ids)
+    lo_stream_map = node_stream_map(lo)
+    stream_placement_differences = []
+    for resource_id, type_id in sorted(set(hi_stream_map) | set(lo_stream_map)):
+        hi_streams = hi_stream_map.get((resource_id, type_id))
+        lo_streams = lo_stream_map.get((resource_id, type_id))
+        if hi_streams != lo_streams:
+            stream_placement_differences.append({
+                "resource_id": resource_id,
+                "type_id": type_id,
+                "HI_streams": list(hi_streams) if hi_streams is not None else None,
+                "LO_streams": list(lo_streams) if lo_streams is not None else None,
+            })
 
     return {
         "paired_root_identities": paired_root_identities,
@@ -344,8 +405,24 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
         "hi_only_resource_ids_after_root_normalization": sorted(hi_ids_normalized - lo_ids),
         "lo_only_resource_ids_after_root_normalization": sorted(lo_ids - hi_ids_normalized),
         "same_data_edge_set_after_root_normalization": hi_edges_normalized == lo_edges,
+        "same_stream_aware_data_edge_set_after_root_normalization": hi_edges_normalized == lo_edges,
         "hi_only_edges_after_root_normalization": edge_rows(hi_edges_normalized - lo_edges),
         "lo_only_edges_after_root_normalization": edge_rows(lo_edges - hi_edges_normalized),
+        "same_logical_data_edge_set_after_root_normalization": (
+            hi_logical_edges_normalized == lo_logical_edges
+        ),
+        "hi_only_logical_edges_after_root_normalization": logical_edge_rows(
+            hi_logical_edges_normalized - lo_logical_edges
+        ),
+        "lo_only_logical_edges_after_root_normalization": logical_edge_rows(
+            lo_logical_edges - hi_logical_edges_normalized
+        ),
+        "same_node_stream_placement_after_root_normalization": (
+            hi_stream_map == lo_stream_map
+        ),
+        "stream_placement_differences_after_root_normalization": (
+            stream_placement_differences
+        ),
     }
 
 def inspect_pair(
