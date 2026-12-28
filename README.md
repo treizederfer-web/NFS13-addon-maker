@@ -36,16 +36,16 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 - The physical writer is donor-independent, but this does not yet make the entire BNDL converter universal: the current identity-retarget path still requires its validated VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec resource graph and child-resource relationships. Pairs outside that identity profile are rejected before writing.
 - The two-mode architecture is still only partly implemented. The current GUI exposes REPLACE → ADDON; the shared writer API is mode-independent and can be reused by FROM SCRATCH, but native-donor discovery and the FROM SCRATCH GUI/executor are not yet implemented.
 - Manual `displayStats` injection has been removed from the manifest builder. Display HP, top speed, 0–100, and NFS13Fix Rollout ratings will only be generated after physics is serialized, reopened, decoded, and calibrated.
-- The single-source pipeline is therefore **not yet complete**. Until its BNDL writer and read-back validation are implemented, an output keeps the REPLACE vehicle's physics.
+- The single-source writer now serializes the seven-field specification into the discovered power curve, rigid-body masses, aerodynamic speed scalars and gearbox final drives. It does not yet predict every in-game handling attribute or display metric.
 - It does not rebuild or convert model geometry, skeletons, materials or textures between different formats.
 - It does not generate UI/LANGUAGE BNDLs. NFS13Fix's in-memory localized-text resolver is intended to provide ADDON labels.
 - It does not rewrite shared/global game resources or external dependencies referenced by the replacement vehicle.
 
 These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
 
-The planned two-mode architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE conversion from native-donor FROM SCRATCH creation while keeping one shared conversion engine. This is a design document only; the current v0.2.0a5 GUI still implements the REPLACE → ADDON flow.
+The planned two-mode architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE conversion from native-donor FROM SCRATCH creation while keeping one shared conversion engine. The dynamic writer is mode-independent, but the current v0.2.0a6 GUI still implements REPLACE → ADDON only; native-donor discovery and FROM SCRATCH execution remain to be implemented.
 
-## Custom-performance research preview
+## Custom-performance writer
 
 The GUI accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and target top speed. **Analyser / Dry-run** computes a mathematical curve preview and a read-only compatibility report. **2. Générer l'ADDON** runs the schema-driven writer only when both HI and LO are write-ready; otherwise it stops without publishing an ADDON. The low-RPM torque assumption remains explicit and the generated curve is not claimed to be an OEM engine map.
 
