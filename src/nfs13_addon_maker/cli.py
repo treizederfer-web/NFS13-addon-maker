@@ -482,6 +482,7 @@ def _publish_existing_addon_update(
                 "ADDON update failed and rollback was incomplete; original files/backups are preserved at "
                 f"{backup}. Details: " + "; ".join(rollback_errors)
             ) from exc
+        shutil.rmtree(stage, ignore_errors=True)
         raise BundleError(f"ADDON update failed; original files were restored: {exc}") from exc
 
     shutil.rmtree(stage, ignore_errors=True)
