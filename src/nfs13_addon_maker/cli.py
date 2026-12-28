@@ -15,7 +15,15 @@ from .bndl import Bundle, BundleError, bundle_summary
 from .decompiled import inspect_decompiled_vehicle
 from .manifest import build_addon_manifest, write_addon_manifest
 from .retarget import apply_retarget_plan, create_retarget_plan, verify_retargeted_bundle
-from .performance import VehiclePerformanceSpec, inspect_performance_layout, preview_custom_performance
+from .performance import (
+    VehicleConfigurationSpec,
+    VehiclePerformanceSpec,
+    VEHICLE_CLASS_VALUES,
+    TRANSMISSION_VALUES,
+    TIRE_PROFILE_VALUES,
+    inspect_performance_layout,
+    preview_custom_performance,
+)
 
 
 def _int(value: str) -> int:
@@ -85,6 +93,36 @@ def _performance_spec_from_args(args: argparse.Namespace) -> VehiclePerformanceS
     return VehiclePerformanceSpec.from_mapping(values)
 
 
+def _vehicle_configuration_from_args(args: argparse.Namespace) -> VehicleConfigurationSpec:
+    configuration = VehicleConfigurationSpec(
+        vehicle_class=args.vehicle_class,
+        transmission=args.transmission,
+        gear_count=args.gear_count,
+        tire_profile=args.tire_profile,
+    )
+    configuration.validate()
+    return configuration
+
+
+def _add_vehicle_configuration_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--vehicle-class", choices=VEHICLE_CLASS_VALUES, default="inherit",
+        help="ADDON category; inherit keeps the donor category",
+    )
+    parser.add_argument(
+        "--transmission", choices=TRANSMISSION_VALUES, default="RWD",
+        help="preview-only drivetrain layout",
+    )
+    parser.add_argument(
+        "--gear-count", type=int, choices=range(4, 9), default=6,
+        help="preview-only number of forward gears (4–8)",
+    )
+    parser.add_argument(
+        "--tire-profile", choices=TIRE_PROFILE_VALUES, default="series_sport",
+        help="preview-only tyre/grip family",
+    )
+
+
 def _add_performance_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--power-hp", type=float, default=None, help="engine peak power (single technical specification)")
     parser.add_argument("--peak-torque-nm", type=float, default=None, help="peak engine torque in Nm")
@@ -106,6 +144,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     )
     report["input_paths"] = {"HI": str(Path(args.hi)), "LO": str(Path(args.lo))}
     report["retarget_map_count"] = len(id_map)
+    vehicle_configuration = _vehicle_configuration_from_args(args)
+    report["vehicle_configuration_preview"] = vehicle_configuration.to_preview_dict()
     performance_spec = _performance_spec_from_args(args)
     if performance_spec is not None:
         report["performance_preview"] = preview_custom_performance(performance_spec)
@@ -131,9 +171,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
     source_id = report["source_vehicle_id"]
     donor_id = args.donor_vehicle_id if args.donor_vehicle_id is not None else source_id
     performance_spec = _performance_spec_from_args(args)
+    vehicle_configuration = _vehicle_configuration_from_args(args)
 
     report["input_paths"] = {"HI": str(hi_path), "LO": str(lo_path)}
     report["retarget_map_count"] = len(id_map)
+    report["vehicle_configuration_preview"] = vehicle_configuration.to_preview_dict()
     if performance_spec is not None:
         report["performance_preview"] = preview_custom_performance(performance_spec)
 
@@ -146,6 +188,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
             manufacturer_name=args.manufacturer_name,
             description=args.description,
             year=args.year,
+            vehicle_configuration=vehicle_configuration,
         )
         report["output_mode"] = "dry-run; no files written"
         _print_json(report)
@@ -173,6 +216,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         manufacturer_name=args.manufacturer_name,
         description=args.description,
         year=args.year,
+        vehicle_configuration=vehicle_configuration,
     )
     report["addon_json"] = manifest
     report["resource_write"] = write_stats
@@ -263,6 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--source-vehicle-id", type=_int, default=None, help="original/replaced vehicle ID; auto-detected if omitted")
     plan.add_argument("--vehicle-id", type=_int, required=True, help="new ADDON uint32 vehicle ID")
     _add_performance_arguments(plan)
+    _add_vehicle_configuration_arguments(plan)
     plan.set_defaults(func=cmd_plan)
 
     convert = sub.add_parser("convert", help="write new HI/LO BNDLs, addon.json and conversion report")
@@ -277,6 +322,7 @@ def build_parser() -> argparse.ArgumentParser:
     convert.add_argument("--description", default=None)
     convert.add_argument("--year", type=int, default=None)
     _add_performance_arguments(convert)
+    _add_vehicle_configuration_arguments(convert)
     convert.add_argument("--output", required=True, help="new output folder; must not already exist")
     convert.add_argument("--dry-run", action="store_true", help="analyse only; do not write files")
     convert.set_defaults(func=cmd_convert)
