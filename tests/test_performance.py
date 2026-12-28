@@ -19,11 +19,56 @@ from nfs13_addon_maker.performance import (
     _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
     write_custom_performance, HASH_POINT_XY, _resolve_torque_curve_bases,
     _validate_torque_curve_field, _validate_nested_struct_field,
-    read_custom_performance_from_layout,
+    read_custom_performance_from_layout, _read_inline_float2_field,
 )
 
 
 class PerformanceModelTests(unittest.TestCase):
+
+    def test_schema_declared_inline_float2_array_is_read_as_two_float32_values(self):
+        parent_schema = SimpleNamespace(size=0x40)
+        count_field = FieldSchema(
+            type_id=0, type_hash=0, count_pointer=0, name_hash=0x1111,
+            size=1, offset=0x20, count=0, alignment=1, flags=0, index=1,
+        )
+        array_field = FieldSchema(
+            type_id=0, type_hash=0, count_pointer=0x1C, name_hash=HASH_POINT_XY,
+            size=4, offset=0x10, count=0, alignment=4, flags=0x02, index=0,
+        )
+        type_db = SimpleNamespace(
+            resolve_array_count_field=lambda _schema, _field: count_field
+        )
+        data = bytearray(0x40)
+        data[0x20] = 2
+        struct.pack_into("<2f", data, 0x10, 1234.5, 456.25)
+
+        pair = _read_inline_float2_field(
+            type_db, parent_schema, bytes(data), 0, array_field, "<", "fixture.XY"
+        )
+        self.assertEqual(pair, (1234.5, 456.25))
+
+    def test_schema_declared_inline_float2_array_refuses_wrong_count(self):
+        parent_schema = SimpleNamespace(size=0x40)
+        count_field = FieldSchema(
+            type_id=0, type_hash=0, count_pointer=0, name_hash=0x1111,
+            size=1, offset=0x20, count=0, alignment=1, flags=0, index=1,
+        )
+        array_field = FieldSchema(
+            type_id=0, type_hash=0, count_pointer=0x1C, name_hash=HASH_POINT_XY,
+            size=4, offset=0x10, count=0, alignment=4, flags=0x02, index=0,
+        )
+        type_db = SimpleNamespace(
+            resolve_array_count_field=lambda _schema, _field: count_field
+        )
+        data = bytearray(0x40)
+        data[0x20] = 3
+
+        with self.assertRaisesRegex(BundleError, "expected exactly two"):
+            _read_inline_float2_field(
+                type_db, parent_schema, bytes(data), 0, array_field, "<", "fixture.XY"
+            )
+
+
     def test_read_only_performance_fallback_derives_all_seven_ui_fields(self):
         layout = {
             "variants": {
