@@ -176,11 +176,38 @@ def _read_imports(
     return imports
 
 
+def _read_target_id_file(path: Path) -> set[int]:
+    """Read exact 64-bit ResourceIDs, one integer per line; '#' starts comments."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ValueError(f"cannot read target ID file {path}: {exc}") from exc
+
+    values: set[int] = set()
+    for line_number, raw_line in enumerate(lines, start=1):
+        token = raw_line.split("#", 1)[0].strip()
+        if not token:
+            continue
+        try:
+            value = int(token, 0)
+        except ValueError as exc:
+            raise ValueError(
+                f"{path}:{line_number}: invalid ResourceID {token!r}"
+            ) from exc
+        if not (0 < value <= 0xFFFFFFFFFFFFFFFF):
+            raise ValueError(
+                f"{path}:{line_number}: ResourceID must fit a nonzero uint64"
+            )
+        values.add(value)
+    return values
+
+
 def build_import_catalog(
     bndl_root: Path,
     *,
     report_paths: list[Path] | None = None,
     source_types: set[int] | None = None,
+    target_resource_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     if not bndl_root.is_dir():
         raise ValueError(f"BNDL root is not a directory: {bndl_root}")
@@ -193,8 +220,11 @@ def build_import_catalog(
 
     wanted_values, provenance = _read_report_values(report_paths or [])
     source_types = source_types or set()
-    if not wanted_values and not source_types:
-        raise ValueError("supply at least one --report or --source-type filter")
+    target_resource_ids = target_resource_ids or set()
+    if not wanted_values and not source_types and not target_resource_ids:
+        raise ValueError(
+            "supply at least one --report, --source-type, or exact target ResourceID filter"
+        )
 
     bundle_records: list[dict[str, Any]] = []
     target_index: dict[int, list[dict[str, Any]]] = {}
@@ -260,8 +290,11 @@ def build_import_catalog(
                 target_id = item["target_resource_id"]
                 target_low32 = target_id & 0xFFFFFFFF
                 reference_selected = target_low32 in wanted_values
-                if wanted_values or source_types:
-                    if not (reference_selected or source_selected):
+                exact_target_selected = target_id in target_resource_ids
+                if wanted_values or source_types or target_resource_ids:
+                    if not (
+                        reference_selected or source_selected or exact_target_selected
+                    ):
                         continue
                 targets = target_index.get(target_id, [])
                 edges.append({
@@ -299,6 +332,9 @@ def build_import_catalog(
         "filters": {
             "unique_id_low32_values": len(wanted_values),
             "source_type_ids": [f"0x{value:X}" for value in sorted(source_types)],
+            "exact_target_resource_ids": [
+                f"0x{value:016X}" for value in sorted(target_resource_ids)
+            ],
         },
         "summary": {
             "bundle_files_found": len(paths),
@@ -345,6 +381,18 @@ def main() -> int:
         help="Include every import edge emitted by this source resource type; e.g. 0x207 for VehicleSound.",
     )
     parser.add_argument(
+        "--target-resource-id",
+        action="append",
+        default=[],
+        type=_parse_int,
+        help="Include imports targeting this exact full 64-bit ResourceID; repeatable.",
+    )
+    parser.add_argument(
+        "--target-id-file",
+        type=Path,
+        help="Text file containing exact full 64-bit ResourceIDs, one per line; '#' starts comments.",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=Path("bndl-import-reference-catalog-v1.json"),
@@ -353,10 +401,14 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        target_ids = set(args.target_resource_id)
+        if args.target_id_file is not None:
+            target_ids.update(_read_target_id_file(args.target_id_file))
         catalog = build_import_catalog(
             args.bndl_root,
             report_paths=args.report,
             source_types=set(args.source_type),
+            target_resource_ids=target_ids,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
