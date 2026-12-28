@@ -259,6 +259,16 @@ def compare_reports(
         if source_id in seen_source_ids:
             raise ValueError(f"duplicate nested identity report for source ID {source_id}")
         seen_source_ids.add(source_id)
+
+    unmatched_graph_sources = sorted(set(graph_by_source) - seen_source_ids)
+    if unmatched_graph_sources:
+        raise ValueError(
+            "resource graph report has different source IDs from the supplied nested reports: "
+            f"{unmatched_graph_sources}"
+        )
+
+    for nested in nested_reports:
+        source_id = int(nested["source_vehicle_id"])
         vehicles.append(_vehicle_profile(nested, graph_by_source.get(source_id)))
 
     vehicles.sort(key=lambda item: item["source_vehicle_id"])
