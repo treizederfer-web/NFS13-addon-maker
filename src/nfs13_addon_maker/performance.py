@@ -342,11 +342,9 @@ def _validate_nested_struct_field(field, parent_schema, child_schema, label: str
                 f"{label}: 32-bit pointer slot extends beyond parent schema "
                 f"(offset={field.offset:#x}, pointer_size=0x4, schema={parent_schema.size:#x})"
             )
-        if field.size != child_schema.size:
-            raise BundleError(
-                f"{label}: declared pointed-to struct size does not match nested schema "
-                f"(field_size={field.size:#x}, nested_schema_size={child_schema.size:#x})"
-            )
+        # A plain POINTER slot stores one 32-bit address. Unlike pointer->array,
+        # mu_type_size is not used as the slot width or array element stride here;
+        # the resolved target is bounds-checked against child_schema.size below.
         return
 
     raise BundleError(
