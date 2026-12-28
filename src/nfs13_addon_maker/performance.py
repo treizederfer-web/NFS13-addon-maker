@@ -324,11 +324,13 @@ def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
 
 def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
     """Resolve the XY pair inside an inline nested Genesys value by schema."""
-    if field.flags & 0x01:
-        raise BundleError(f"{label}: expected inline storage, found a pointer field")
+    if field.flags != 0:
+        raise BundleError(f"{label}: expected inline storage, found field flags {field.flags:#x}")
     nested_schema = type_db.for_resource(field.type_id) if field.type_id else None
     if nested_schema is None:
         raise BundleError(f"{label}: nested Genesys schema is missing")
+    if "point2d" not in nested_schema.name.casefold():
+        raise BundleError(f"{label}: nested type {nested_schema.name!r} is not a Point2D schema")
     if nested_schema.size <= 0 or field.size < nested_schema.size:
         raise BundleError(
             f"{label}: inline field size {field.size:#x} is smaller than nested schema "
@@ -530,10 +532,16 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 "base": f"0x{base:X}",
                 "stride": point_schema.size,
                 "parent_xy_offset": f"0x{base + xy_field.offset:X}",
-                "parent_xy_float2": list(struct.unpack_from(bundle.endian + "2f", data, base + xy_field.offset)),
+                "parent_xy_float2": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, base + xy_field.offset))
+                    if xy_field.flags == 0 and xy_field.size == 8 else None
+                ),
                 "tangent_in_field_offset": f"0x{ti:X}",
                 "tangent_in_raw": data[ti:ti + tangent_in_field.size].hex(),
-                "tangent_in_float2_at_0": list(struct.unpack_from(bundle.endian + "2f", data, ti)),
+                "tangent_in_float2_at_0": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, ti))
+                    if tangent_in_field.size >= 8 else None
+                ),
                 "tangent_in_float2_at_0xC": (
                     list(struct.unpack_from(bundle.endian + "2f", data, ti + 0x0C))
                     if tangent_in_field.size >= 0x14 else None
@@ -545,7 +553,10 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 ),
                 "tangent_out_field_offset": f"0x{to:X}",
                 "tangent_out_raw": data[to:to + tangent_out_field.size].hex(),
-                "tangent_out_float2_at_0": list(struct.unpack_from(bundle.endian + "2f", data, to)),
+                "tangent_out_float2_at_0": (
+                    list(struct.unpack_from(bundle.endian + "2f", data, to))
+                    if tangent_out_field.size >= 8 else None
+                ),
                 "tangent_out_float2_at_0xC": (
                     list(struct.unpack_from(bundle.endian + "2f", data, to + 0x0C))
                     if tangent_out_field.size >= 0x14 else None
