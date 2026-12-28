@@ -74,6 +74,31 @@ ownership. The `+0x100` window is measured as a legacy-profile characteristic, n
 a universal identity-allocation rule. Physical imports and HI/LO-local incoming references still
 require exact 64-bit global incoming-reference analysis before any production retarget.
 
+## Read-only global identity import classification
+
+After creating an exact full-64-bit incoming-import scan for all ResourceIDs in a
+vehicle's typed HI/LO graph, use `research/classify_identity_imports.py` to group
+incoming BNDL import edges by the source HI/LO pair, other vehicle BNDLs, mod BNDLs
+and other game BNDLs.
+
+```powershell
+$env:PYTHONPATH = "src"
+python .\research\classify_identity_imports.py `
+  --resource-graph-report .\supra-resource-graph-report.json `
+  --global-import-report .\supra-122682-global-incoming-imports.json `
+  --output .\supra-identity-import-ownership-v1.json
+```
+
+By default, the source pair is matched by the basenames
+`VEH_<sourceVehicleId>_HI.BNDL` and `VEH_<sourceVehicleId>_LO.BNDL`.
+Use repeated `--source-bundle-name` arguments to override those names.
+
+The classifier requires exact target-filter coverage of every ResourceID in the
+typed graph and refuses a scan with bundle/resource errors. It compares full
+64-bit IDs, not low32 aliases. Its labels describe only observed serialized BNDL
+import edges; they do not prove exclusive ownership or authorize a production
+retarget. No BNDL is modified.
+
 ## Custom-performance writer
 
 The GUI accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and target top speed. **Analyser / Dry-run** computes a mathematical curve preview and a read-only compatibility report. **2. Générer l'ADDON** runs the schema-driven writer only when both HI and LO are write-ready; otherwise it stops without publishing an ADDON. The low-RPM torque assumption remains explicit and the generated curve is not claimed to be an OEM engine map.
