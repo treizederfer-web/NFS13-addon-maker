@@ -605,14 +605,45 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             for point in point_records
             for item in point["imports_in_record"]
         ]
+        handling_write_ranges: list[tuple[int, int, str]] = []
+        for key, field_info in power_scalars.items():
+            start = _offset_value(field_info["offset"], f"{variant} Power_curve.{key}")
+            handling_write_ranges.append((start, start + 4, f"Power_curve.{key}"))
         for point in point_records:
             for field_name in ("parent_xy_offset", "tangent_in_xy_offset", "tangent_out_xy_offset"):
                 value = point.get(field_name)
                 if value is None:
                     continue
                 start = _offset_value(value, f"{variant} {field_name}")
+                handling_write_ranges.append((start, start + 8, f"torque point {point['index']} {field_name}"))
                 if any(start <= _offset_value(import_offset, "Genesys import") < start + 8 for import_offset in record_imports):
                     variant_blockers.append(f"{variant}: {field_name} overlaps a Genesys import entry")
+        handling_write_ranges.extend((
+            (node["aero_base"] + aero_design.offset, node["aero_base"] + aero_design.offset + 4, "DesignTopSpeed"),
+            (node["aero_base"] + aero_boost.offset, node["aero_base"] + aero_boost.offset + 4, "BoostTopSpeed"),
+        ))
+        for index, gearbox in enumerate(gearboxes):
+            start = _offset_value(gearbox["final_drive_offset"], f"{variant} gearbox {index}")
+            handling_write_ranges.append((start, start + 4, f"Gearbox[{index}].Differential"))
+        handling_write_ranges.sort(key=lambda item: (item[0], item[1]))
+        for left, right in zip(handling_write_ranges, handling_write_ranges[1:]):
+            if right[0] < left[1]:
+                variant_blockers.append(
+                    f"{variant}: writable handling fields overlap ({left[2]} and {right[2]})"
+                )
+        mass_ranges = sorted(
+            (
+                _offset_value(body["mass_offset"], f"{variant} mass field"),
+                _offset_value(body["mass_offset"], f"{variant} mass field") + 4,
+                f"RigidBody[{body['index']}].Mass",
+            )
+            for body in physical_mass_layout["rigid_bodies"]
+        )
+        for left, right in zip(mass_ranges, mass_ranges[1:]):
+            if right[0] < left[1]:
+                variant_blockers.append(
+                    f"{variant}: writable mass fields overlap ({left[2]} and {right[2]})"
+                )
         report["variants"][variant] = {
             "handling_resource_id": f"0x{identity.handling_resource.resource_id:016X}",
             "power_curve_base": f"0x{power_base:X}",
@@ -801,6 +832,10 @@ def write_custom_performance(
         identity = identities[variant]
         handling = identity.handling_resource
         physical = identity.physical_definition
+        if inspected.get("handling_resource_id") != f"0x{handling.resource_id:016X}":
+            raise BundleError(f"{variant}: inspected HandlingBehaviour resource does not match the selected source identity")
+        if inspected.get("physical_resource_id") != f"0x{physical.resource_id:016X}":
+            raise BundleError(f"{variant}: inspected RaceCarPhysicalDefinition does not match the selected source identity")
         handling_data = buffer_for(handling)
         physical_data = buffer_for(physical)
 
@@ -1017,9 +1052,17 @@ def verify_custom_performance_inspection(
             for got, target, label in pairs:
                 if got is None or len(got) != 2 or not all(_close_float(float(a), float(b)) for a, b in zip(got, target)):
                     raise BundleError(f"{variant} saved BNDL read-back mismatch at point {index} {label}")
-        mass = float(actual["physical_mass_layout"]["total_mass_kg"])
+        mass_layout = actual["physical_mass_layout"]
+        mass = float(mass_layout["total_mass_kg"])
         if not _close_float(mass, float(expected["mass_kg"]), abs_tol=0.02, rel_tol=1e-5):
             raise BundleError(f"{variant} saved BNDL mass read-back mismatch: {mass} != {expected['mass_kg']}")
+        actual_body_masses = [float(body["mass_kg"]) for body in mass_layout["rigid_bodies"]]
+        expected_body_masses = [float(value) for value in expected["rigid_body_masses_kg"]]
+        if len(actual_body_masses) != len(expected_body_masses) or any(
+            not _close_float(got, wanted, abs_tol=0.02, rel_tol=1e-5)
+            for got, wanted in zip(actual_body_masses, expected_body_masses)
+        ):
+            raise BundleError(f"{variant} saved BNDL read-back mismatch for individual rigid-body masses")
         aero = actual["aerodynamic"]
         for key in ("design_top_speed_mph", "boost_top_speed_mph"):
             if not _close_float(float(aero[key]), float(expected["aerodynamic"][key])):
