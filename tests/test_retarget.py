@@ -530,3 +530,53 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
             },
             comparison["stream_placement_differences_after_root_normalization"],
         )
+
+
+    def test_graph_walk_follows_imports_from_unlisted_data_resource_types(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        graphics_root = next(
+            resource for resource in hi.resources
+            if resource.type_id == TYPE_GRAPHICS_SPEC
+            and (resource.resource_id & 0xFFFFFFFF) == SOURCE_ID
+        )
+
+        first_id = 0x000000000000A051
+        second_id = 0x000000000000A0B0
+        third_id = 0x000000000000A060
+
+        first = make_physical_child(first_id, 11)
+        first.type_id = 0x051
+        second = make_physical_child(second_id, 12)
+        second.type_id = 0x0B0
+        third = make_physical_child(third_id, 13)
+        third.type_id = 0x060
+
+        self._append_import(first, second_id, 0x10)
+        self._append_import(second, third_id, 0x20)
+        self._append_import(graphics_root, first_id, 0x30)
+        hi.resources.extend((first, second, third))
+
+        report = inspect_pair(hi, lo, SOURCE_ID)
+        self.assertEqual(report["profile"], "pc-retail-typed-resource-graph-inspection-v3")
+        hi_report = report["variants"]["HI"]
+        node_keys = {
+            (node["resource_id"], node["type_id"])
+            for node in hi_report["nodes"]
+        }
+        self.assertIn((f"0x{first_id:016X}", "0x051"), node_keys)
+        self.assertIn((f"0x{second_id:016X}", "0x0B0"), node_keys)
+        self.assertIn((f"0x{third_id:016X}", "0x060"), node_keys)
+        self.assertFalse(any(node["type_id"] == "0x014" for node in hi_report["nodes"]))
+
+        edges = hi_report["edges"]
+        self.assertTrue(any(
+            edge["owner_resource_id"] == f"0x{first_id:016X}"
+            and edge["resource_id"] == f"0x{second_id:016X}"
+            for edge in edges
+        ))
+        self.assertTrue(any(
+            edge["owner_resource_id"] == f"0x{second_id:016X}"
+            and edge["resource_id"] == f"0x{third_id:016X}"
+            for edge in edges
+        ))
