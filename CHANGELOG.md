@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0a6 — Schema-driven dynamic physics writer
+- Added Genesys schema resolution for inline nested Point2D XY members inside TangentIn and TangentOut; each HI/LO BNDL receives independent absolute offsets.
+- Added write-readiness diagnostics for required scalar/tangent/aero/gearbox/mass fields, bounds, imports, overlapping writes and HI/LO torque-point count consistency.
+- Added donor-fingerprint-free custom physics serialization for the generic REPLACE → ADDON converter and GUI button “2. Générer l'ADDON”.
+- Writes a Hermite torque curve while preserving donor point count, scales each rigid-body mass proportionally to the requested total, scales detected aero speed scalars and detected gearbox final drives.
+- Reopens both staged BNDLs and verifies written curve values/tangents, scalar values, individual/total mass, aero speed fields and gearbox final drives before publication.
+- Added synthetic tests for dynamic nested offsets, writer operation without donor fingerprints, Hermite anchor preservation and fail-closed no-mutation behavior.
+- Important boundaries: existing identity retarget graph restrictions remain; FROM SCRATCH/native donor UI is not implemented; gear count, shift thresholds, tires, downforce, 0–100 and Rollout are not written. Structural and byte-level read-back are not in-game physics validation.
+
 ## 0.2.0a5 — Safe ADDON updates and configuration validation
 - Added an explicit GUI checkbox and CLI `--overwrite` option to update an existing Addon Maker output.
 - Replacement is opt-in, confirmed in the GUI, and limited to a valid existing ADDON folder with matching `vehicleId` and HI/LO bundles.
