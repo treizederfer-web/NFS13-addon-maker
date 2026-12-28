@@ -18,7 +18,7 @@ jobs:
       - name: Compile Python package
         env:
           PYTHONPATH: src
-        run: python -m compileall -q src/nfs13_addon_maker
+        run: python -m compileall -q src/nfs13_addon_maker research
       - name: Run unit tests
         env:
           PYTHONPATH: src
