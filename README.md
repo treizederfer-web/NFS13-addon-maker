@@ -351,3 +351,8 @@ A successful BNDL read-back is a file-integrity check, not proof of in-game comp
 The canonical NFS13 vehicle-platform goal and five-phase roadmap are maintained in [MASTER_SPEC_NFS13_ADDON_PLATFORM.md](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/MASTER_SPEC_NFS13_ADDON_PLATFORM.md).
 
 **Current priority: Phase 1 — fully donorless ADDON packages.** The Maker's REPLACE source vehicle is an input to conversion, not a native donor dependency at runtime. FROM SCRATCH has no source vehicle. Forza FM2/FM4 Blender Headless auto-port, Garage/ProStreet tuning, career/survival and optional DX11 polish are later phases gated behind Phase 1 validation.
+
+
+### Phase 1 graph research — GT-R v3
+
+The ResourceGraph v3 workflow and the next required full-install global import scan are documented in [GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md). The global scanner now accepts exact HI/LO graph ResourceIDs through `--resource-graph-report`. This is read-only tooling; no retargeting or BNDL writes are performed by the scan.

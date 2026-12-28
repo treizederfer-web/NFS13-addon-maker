@@ -406,3 +406,24 @@ For **REPLACE → ADDON**, the selected source car is the asset/input package be
 For **FROM SCRATCH**, there is no source vehicle or donor graph. All vehicle-owned resource nodes are constructed from schemas, technical data and imported assets.
 
 Do not disguise the current runtime donor by setting `donorVehicleId = sourceVehicleId`. Do not remove the field from the writer while the runtime still depends on it. The v2 writer/consumer change is a coordinated contract migration after the resource catalog and lookup context are validated.
+
+
+## 21. GT-R 435169 ResourceGraph v3 — global import classification preparation
+
+The read-only ResourceGraph v3 report is produced by dumps-and-other-files workflow [52309829600](https://github.com/treizederfer-web/dumps-and-other-files/actions/runs/52309829600). The corresponding findings and user-machine scan command are recorded in `dumps-and-other-files/contexte/GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md`.
+
+- HI: 167 nodes, 550 data edges, 235 imports unresolved within the HI BNDL, 916 schema metadata edges, 78 own-identity GCID matches.
+- LO: 174 nodes, 584 data edges, 235 imports unresolved within the LO BNDL, 916 schema metadata edges, 78 own-identity GCID matches.
+- 100 full ResourceIDs are present in both node sets; 241 distinct IDs exist in the union.
+- After normalizing the paired GraphicsSpec root identity, 66 HI-only and 73 LO-only IDs remain; 146 stream placement differences remain.
+- The graph is read-only. Pair-local unresolved imports are not proof that resources are absent from the game, and no ownership decision is made by this report.
+
+### Exact full-64-bit global import filter — implemented
+
+Commit `2f2ab4379d4c9e254427b8dbc1458b1486091441` adds `--resource-graph-report` to `research/inspect_bndl_import_graph.py`. It reads each HI/LO node's complete ResourceID, retains variant/type/stream provenance, and adds exact full-64-bit targets to the global import scan filter. It does not filter by ResourceID.low32 and does not modify any BNDL.
+
+Commit `a77082cbdd478c97738e0e32494a7a26b54134ea` restricts accepted report profiles to v1/v2/v3 and fixes stream/depth aggregation where a ResourceID occurs more than once in a variant. `research/classify_identity_imports.py` accepts typed graph v1–v3 while preserving exact-ID coverage validation and the no-scan-errors requirement.
+
+GitHub Actions [run 52311041288](https://github.com/treizederfer-web/NFS13-addon-maker/actions/runs/52311041288) completed successfully: compileall and **126 tests** passed.
+
+**Still pending:** run the scanner against the user's complete installed game root `D:\EA\Need for Speed(TM) Most Wanted`, then classify incoming edges. The archived GT-R HI/LO pair alone is insufficient to identify global/shared ownership. Follow the exact PowerShell commands in the linked dumps-and-other-files report. The resulting labels describe serialized incoming BNDL imports only; they are not an ownership oracle.

@@ -82,3 +82,10 @@ The report also documented schema-declared `CgsCore.UniqueId` changes through th
 ## Current limitations
 
 This dataset analysis and the V4 report provide a strong starting profile, but they do not prove that every third-party REPLACE mod has the same physical-child graph, resource namespaces, or external dependencies. Addon Maker therefore performs a strict dry-run and refuses input that does not match the currently supported profile. The next important compatibility test is the Nissan Skyline 2027 replacement bundle, followed by at least one unrelated stock vehicle replacement.
+
+
+## ResourceGraph v3 update (2026-12-28)
+
+The archived PC GT-R HI/LO pair was rescanned with the all-data-type ResourceGraph v3 walker. Results: HI 167 nodes / 550 data edges / 235 pair-local unresolved imports; LO 174 / 584 / 235. The full-ID set intersection is 100; union 241. After paired GraphicsSpec root normalization, 66 HI-only and 73 LO-only IDs remain, with 146 stream placement differences. The v3 report is a read-only graph inventory, not an ownership classification. Global BNDL import classification is pending a scan of the user's complete installed game root.
+
+See [the full GT-R v3 findings and scan procedure](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md).
