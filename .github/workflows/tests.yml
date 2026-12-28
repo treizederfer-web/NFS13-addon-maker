@@ -15,6 +15,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Compile Python package
+        env:
+          PYTHONPATH: src
+        run: python -m compileall -q src/nfs13_addon_maker
       - name: Run unit tests
         env:
           PYTHONPATH: src
