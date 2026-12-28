@@ -47,7 +47,7 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 
 These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
 
-The target architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE graph conversion from FROM SCRATCH standalone graph construction, with no vehicle donor/reference in the latter mode. The current v0.2.0a8 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON only; the general identity graph transformer, no-donor BND2/Genesys builder and asset importer remain to be implemented.
+The target architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). The next universal identity-retarget design is documented in [research/GENERIC_IDENTITY_RETARGET_DESIGN.md](research/GENERIC_IDENTITY_RETARGET_DESIGN.md); it remains research-only pending the exact global incoming-import classification. It separates third-party REPLACE graph conversion from FROM SCRATCH standalone graph construction, with no vehicle donor/reference in the latter mode. The current v0.2.0a8 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON only; the general identity graph transformer, no-donor BND2/Genesys builder and asset importer remain to be implemented.
 
 ## Read-only cross-vehicle identity profiling
 
