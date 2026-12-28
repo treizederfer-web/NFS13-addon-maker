@@ -242,7 +242,7 @@ def _analyze_variant(
         "own_identity_low32_mismatches": gcid_mismatch,
         "graph_nodes_without_own_identity_field": graph_without_identity,
         "repeated_own_gcid_across_resource_ids": repeated_identity_values,
-        "non_own_uniqueid_fields_matching_graph_low32": embedded_matches,
+        "non_own_uniqueid_fields_matching_graph": embedded_matches,
         "summary": {
             "graph_nodes": len(nodes),
             "own_identity_fields": len(own_fields),
