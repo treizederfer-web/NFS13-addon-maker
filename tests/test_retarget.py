@@ -397,3 +397,53 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
             edge["resource_id"] == f"0x{nested_graphics_id:016X}"
             for edge in hi_edges
         ))
+
+
+    def test_graph_walk_reports_duplicate_resource_ids_across_streams(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        graphics_root = next(
+            resource for resource in hi.resources
+            if resource.type_id == TYPE_GRAPHICS_SPEC
+            and (resource.resource_id & 0xFFFFFFFF) == SOURCE_ID
+        )
+        duplicate_id = 0x0100000200000000 | (SOURCE_ID + 9000)
+
+        hull = make_physical_child(duplicate_id, 10)
+        hull.type_id = TYPE_CONVEX_HULL
+        hull.stream = 0
+        graphics = Resource(
+            resource_id=duplicate_id,
+            type_id=TYPE_GRAPHICS_SPEC,
+            stream=2,
+            flags=0,
+            padding=0,
+            import_offset=0,
+            import_count=0,
+            uncompressed_alignment=[0, 0, 0, 0],
+            stored_alignment=[0, 0, 0, 0],
+            chunks=[b"same-id-other-stream", b"", b"", b""],
+            stored_chunks=[None, None, None, None],
+        )
+        self._append_import(graphics_root, duplicate_id, 0x28)
+        hi.resources.extend((hull, graphics))
+
+        report = inspect_pair(hi, lo, SOURCE_ID)
+        hi_report = report["variants"]["HI"]
+        duplicate_nodes = [
+            node for node in hi_report["nodes"]
+            if node["resource_id"] == f"0x{duplicate_id:016X}"
+        ]
+        self.assertEqual({node["stream"] for node in duplicate_nodes}, {0, 2})
+        self.assertEqual(hi_report["summary"]["unique_resource_ids"],
+                         hi_report["summary"]["node_entries"] - 1)
+
+        duplicate_edge = next(
+            edge for edge in hi_report["edges"]
+            if edge["resource_id"] == f"0x{duplicate_id:016X}"
+        )
+        self.assertEqual(duplicate_edge["local_resource_count"], 2)
+        self.assertEqual(duplicate_edge["target_streams"], [0, 2])
+        self.assertEqual(duplicate_edge["target_type_ids"], ["0x106", "0x303"])
+        self.assertEqual(duplicate_edge["edge_kind"], "ambiguous_target_types")
+        self.assertTrue(duplicate_edge["ambiguous_target_type"])
