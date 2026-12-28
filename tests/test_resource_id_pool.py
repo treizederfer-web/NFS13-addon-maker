@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from research.check_resource_id_pool import scan_resource_id_pool
+from research.check_resource_id_pool import (
+    namespace_prefixes_from_graph,
+    scan_resource_id_pool,
+)
 
 
 def make_bndl(resources):
@@ -24,6 +27,37 @@ def make_bndl(resources):
 
 
 class ResourceIdPoolTests(unittest.TestCase):
+    def test_derives_all_source_namespaces_from_typed_graph(self):
+        graph = {
+            "profile": "pc-retail-typed-resource-graph-inspection-v1",
+            "read_only": True,
+            "write_performed": False,
+            "variants": {
+                "HI": {"nodes": [
+                    {"resource_id": "0x01000000000003E8"},
+                    {"resource_id": "0x01010001000003E8"},
+                ]},
+                "LO": {"nodes": [
+                    {"resource_id": "0x01000002000003E8"},
+                    {"resource_id": "0x01020001000003E8"},
+                ]},
+            },
+        }
+        self.assertEqual(
+            namespace_prefixes_from_graph(graph),
+            {0x01000000, 0x01010001, 0x01000002, 0x01020001},
+        )
+
+    def test_rejects_graph_that_is_not_read_only_for_namespace_derivation(self):
+        graph = {
+            "profile": "pc-retail-typed-resource-graph-inspection-v1",
+            "read_only": True,
+            "write_performed": True,
+            "variants": {"HI": {"nodes": []}, "LO": {"nodes": []}},
+        }
+        with self.assertRaisesRegex(ValueError, "write_performed=false"):
+            namespace_prefixes_from_graph(graph)
+
     def test_scans_full_ids_across_multiple_namespaces_and_bundles(self):
         prefix_a = 0x01000000
         prefix_b = 0x01000002
