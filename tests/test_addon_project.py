@@ -1,7 +1,9 @@
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from nfs13_addon_maker.addon_project import load_existing_addon
 from nfs13_addon_maker.bndl import BundleError
@@ -20,16 +22,25 @@ SPEC = {
 
 
 class ExistingAddonProjectTests(unittest.TestCase):
-    def make_addon(self, root: Path, *, with_report: bool = True) -> Path:
+    def make_addon(
+        self,
+        root: Path,
+        *,
+        with_report: bool = True,
+        custom_performance: dict | None = None,
+    ) -> Path:
         addon = root / "ADDON_TEST"
         addon.mkdir()
-        (addon / "addon.json").write_text(json.dumps({
+        manifest = {
             "vehicleId": 2000000100,
             "donorVehicleId": 435169,
             "manufacturerId": 126418,
             "model": "Test vehicle",
             "vehicleClass": "Sports",
-        }), encoding="utf-8")
+        }
+        if custom_performance is not None:
+            manifest["custom_performance"] = custom_performance
+        (addon / "addon.json").write_text(json.dumps(manifest), encoding="utf-8")
         for variant in ("HI", "LO"):
             (addon / f"VEH_2000000100_{variant}.BNDL").write_bytes(b"synthetic BNDL")
         if with_report:
@@ -58,6 +69,102 @@ class ExistingAddonProjectTests(unittest.TestCase):
             self.assertIsNone(project["performance_spec"])
             self.assertFalse(project["has_conversion_report"])
 
+
+    def test_manifest_values_are_used_when_both_bundle_fingerprints_match(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            addon = root / "ADDON_TEST"
+            addon.mkdir()
+            hi = addon / "VEH_2000000100_HI.BNDL"
+            lo = addon / "VEH_2000000100_LO.BNDL"
+            hi.write_bytes(b"synthetic HI")
+            lo.write_bytes(b"synthetic LO")
+            custom = {
+                **SPEC,
+                "transmission": "AWD",
+                "gear_count": 7,
+                "tire_profile": "hypercar_track",
+                "bundle_sha256": {
+                    "HI": hashlib.sha256(hi.read_bytes()).hexdigest(),
+                    "LO": hashlib.sha256(lo.read_bytes()).hexdigest(),
+                },
+            }
+            self.make_addon(root, custom_performance=custom)
+
+            with patch("nfs13_addon_maker.addon_project.Bundle.open") as open_bundle:
+                project = load_existing_addon(addon)
+
+            open_bundle.assert_not_called()
+            self.assertEqual(project["performance_spec"], SPEC)
+            self.assertEqual(project["performance_source"], "addon.json")
+            self.assertTrue(project["bundle_hashes_match"])
+            self.assertEqual(project["vehicle_configuration"]["transmission"], "AWD")
+            self.assertEqual(project["vehicle_configuration"]["gear_count"], 7)
+            self.assertEqual(project["vehicle_configuration"]["tire_profile"], "hypercar_track")
+
+    def test_missing_manifest_block_falls_back_to_read_only_bundle_inspection(self):
+        fallback = {
+            **SPEC,
+            "power_hp": 512.5,
+            "peak_torque_nm": 640.0,
+            "peak_torque_rpm": 3500,
+            "peak_power_rpm": 6200,
+            "redline_rpm": 7200,
+            "mass_kg": 1550.0,
+            "top_speed_kmh": 305.0,
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            addon = self.make_addon(Path(temp), with_report=False)
+            with (
+                patch("nfs13_addon_maker.addon_project.Bundle.open", side_effect=[object(), object()]),
+                patch("nfs13_addon_maker.addon_project.inspect_performance_layout", return_value={"variants": {}}) as inspect,
+                patch("nfs13_addon_maker.addon_project.read_custom_performance_from_layout", return_value=fallback) as read_values,
+            ):
+                project = load_existing_addon(addon)
+
+            inspect.assert_called_once()
+            read_values.assert_called_once_with({"variants": {}}, variant="HI")
+            self.assertEqual(project["performance_spec"], fallback)
+            self.assertEqual(project["performance_source"], "HI/LO BNDL")
+            self.assertIsNone(project["performance_fallback_error"])
+
+    def test_external_bundle_change_invalidates_manifest_sheet_and_triggers_fallback(self):
+        fallback = {**SPEC, "power_hp": 530.0, "top_speed_kmh": 310.0}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            addon = root / "ADDON_TEST"
+            addon.mkdir()
+            hi = addon / "VEH_2000000100_HI.BNDL"
+            lo = addon / "VEH_2000000100_LO.BNDL"
+            hi.write_bytes(b"original HI")
+            lo.write_bytes(b"original LO")
+            stale = {
+                **SPEC,
+                "transmission": "RWD",
+                "gear_count": 6,
+                "tire_profile": "series_sport",
+                "bundle_sha256": {
+                    "HI": hashlib.sha256(hi.read_bytes()).hexdigest(),
+                    "LO": hashlib.sha256(lo.read_bytes()).hexdigest(),
+                },
+            }
+            self.make_addon(root, custom_performance=stale)
+            hi.write_bytes(b"externally modified HI")
+
+            with (
+                patch("nfs13_addon_maker.addon_project.Bundle.open", side_effect=[object(), object()]),
+                patch("nfs13_addon_maker.addon_project.inspect_performance_layout", return_value={"variants": {}}),
+                patch("nfs13_addon_maker.addon_project.read_custom_performance_from_layout", return_value=fallback),
+            ):
+                project = load_existing_addon(addon)
+
+            self.assertFalse(project["bundle_hashes_match"])
+            self.assertEqual(project["performance_spec"], fallback)
+            self.assertEqual(project["performance_source"], "HI/LO BNDL")
+            # Preview-only drivetrain metadata is retained from addon.json.
+            self.assertEqual(project["vehicle_configuration"]["transmission"], "RWD")
+
+
     def test_load_rejects_missing_hi_lo_or_invalid_manifest_id(self):
         with tempfile.TemporaryDirectory() as temp:
             addon = self.make_addon(Path(temp))
@@ -81,6 +188,8 @@ class ExistingAddonProjectTests(unittest.TestCase):
             "--peak-torque-rpm", "4000", "--peak-power-rpm", "6400",
             "--redline-rpm", "7000", "--mass-kg", "1740",
             "--top-speed-kmh", "270",
+            "--transmission", "AWD", "--gear-count", "7",
+            "--tire-profile", "hypercar_track",
         ])
         self.assertEqual(args.command, "update-addon")
         self.assertEqual(args.func.__name__, "cmd_update_addon")
