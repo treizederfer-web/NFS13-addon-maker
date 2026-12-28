@@ -1,0 +1,116 @@
+# Generic vehicle identity retargeting design
+
+Status: research/design only. No production retarget code or source BNDL is modified by this document.
+
+## Why this redesign is required
+
+The production REPLACE → ADDON path is still the verified GT-R V4 profile, not a universal vehicle graph transformer.
+
+Current `src/nfs13_addon_maker/retarget.py` has several coupled assumptions:
+
+1. It identifies `VehicleComponent`, `RaceCarPhysicalDefinition`, `HandlingBehaviour` and `VehicleGraphicsSpec` through the expected root schemas / source ID.
+2. It falls back to `sourceVehicleId + 23` when resolving HandlingBehaviour if the VehicleComponent import cannot be resolved.
+3. It requires exactly five physical-child IDs in namespace `0x01000000`, with low32 values `sourceVehicleId + 4..+8`.
+4. `build_id_map()` currently maps only the two primary roots, HandlingBehaviour, GraphicsSpec and those five physical children.
+5. The later GameChangerID pass walks the broader reachable GenesysObject graph and rewrites every schema-declared scalar UniqueId inside `sourceVehicleId..sourceVehicleId+0x100`.
+
+That separation is a consistency risk: the ResourceID map is built from a small fixed candidate list, while the GameChangerID pass operates over a wider graph. A resource's own GameChangerID can match its ResourceID low32 yet be changed without the same resource row being present in the ID map. The generic implementation must build one authoritative mapping before either resource rows, imports or fields are changed.
+
+## Evidence from two vehicles
+
+Inputs: nested UniqueId v3 reports and typed resource graph v1 reports already published for the GT-R Egoist 435169 and Supra 122682.
+
+| Measurement | GT-R Egoist 435169 | Supra 122682 |
+|---|---:|---:|
+| GenesysObject resources in nested report, per HI/LO | 42 | 51 |
+| Own-identity GameChangerIDs, per variant | 42 | 51 |
+| Own-identity IDs inside legacy `sourceID..sourceID+0x100` window | 20 | 3 |
+| Typed graph nodes, per variant | not currently attached to the cross-vehicle comparison | 57 |
+| Supra graph node types | — | 51 Object, 5 ConvexHull, 1 GraphicsSpec |
+
+The Supra's RaceCarPhysicalDefinition imports these five ConvexHull ResourceIDs directly:
+
+- `0x010000000007F12B`
+- `0x010000000001F47C`
+- `0x010000000001F47D`
+- `0x010000000001F47E`
+- `0x010000000001F47F`
+
+They are not the GT-R V4 `sourceID+4..+8` child pattern. The GraphicsSpec also has distinct HI and LO namespaces while sharing the source vehicle low32.
+
+This demonstrates that neither the +0x100 GameChangerID window nor the five fixed physical child IDs is a universal vehicle identity rule.
+
+## Proposed data model
+
+Represent every candidate as a typed node, preserving full IDs and ownership provenance:
+
+- full 64-bit ResourceID (never reduce identity to low32);
+- target resource type, stream, and owning HI/LO bundle;
+- schema name/ID for GenesysObject;
+- own-identity evidence: schema-declared UniqueId field, field path/hash/index, stored value, and whether it equals the ResourceID low32;
+- graph provenance: semantic root and import path from that root;
+- incoming references from the global exact-ResourceID scan, including source bundle/resource/type/stream/offset;
+- allocation decision and reason (owned, shared/global, external/other-vehicle dependency, unresolved/unknown).
+
+The graph walk should include typed dependencies needed by the vehicle, not only GenesysObject imports. In particular, ConvexHull children referenced by RaceCarPhysicalDefinition must be represented explicitly. GraphicsSpec remains a typed root with its HI/LO namespace distinction.
+
+## Ownership and rewrite policy
+
+No single heuristic is sufficient:
+
+- A field named UniqueId is not automatically a vehicle identity or a resource reference.
+- Equality between a schema-declared own GameChangerID and ResourceID low32 is strong identity evidence, but not proof of exclusive ownership.
+- An import edge is evidence of a serialized dependency, not proof that the target belongs exclusively to the importing vehicle.
+- Absence of incoming imports in the scanned BNDLs does not prove that no runtime lookup, non-import reference or unscanned external dependency exists.
+
+Use the global scan of exact full 64-bit target ResourceIDs to separate source HI/LO importers from other vehicle BNDLs, mod BNDLs and other game BNDLs. Keep the four categories distinct. A resource referenced by another native vehicle or a global game BNDL is not silently treated as vehicle-private.
+
+Classify schema-declared UniqueIds by semantic field path and resolved target type:
+- own identity fields on approved vehicle-owned nodes;
+- references to other resources in the same graph;
+- shared/global resources such as known SurfaceLink, UpgradeBase.Icon, VehiclePaint or audio dependencies;
+- symbolic / unresolved / unknown values, which are preserved until their semantics are established.
+
+Do not rewrite all UniqueIds based on numeric proximity.
+
+## One authoritative ID allocation and rewrite plan
+
+Build the complete plan before mutating either BNDL:
+
+1. Identify semantic roots using schema and actual relationships. The VehicleComponent import to HandlingBehaviour is authoritative when resolved; numeric `+23` remains diagnostic evidence only, not a fallback for generic mode.
+2. Walk typed graph edges and construct the union of HI/LO nodes, preserving each variant's owning bundle and full ResourceID.
+3. Classify each node using own-identity evidence, import provenance and global incoming-reference evidence.
+4. Allocate new low32 IDs only for approved private identity nodes. Allocation must be deterministic and collision-checked against the entire game BNDL resource catalog, the target pair, and all newly allocated IDs. Do not derive the entire mapping by adding the source-to-target delta to every old ID.
+5. Preserve each node's 64-bit namespace prefix while replacing its low32 value. When several namespace-specific nodes share one verified own-identity value (for example VehicleComponent and RaceCarPhysicalDefinition roots), their mapped low32 / GameChangerID must remain consistent.
+6. For approved GenesysObject identity nodes, write the same allocated low32 into the schema-declared own GameChangerID field and the ResourceID row.
+7. For approved ConvexHull or other non-Genesys nodes with no own GameChangerID, allocate a ResourceID and rewrite the actual import edges that target it.
+8. Rewrite only schema-declared references whose field semantics and target class authorize retargeting. Shared/global and unknown references remain byte-for-byte unchanged.
+9. Keep HI/LO mapping coordinated, while preserving legitimate per-variant namespace prefixes (notably GraphicsSpec).
+
+The user-supplied addon VehicleID is the allocated identity of the primary VehicleComponent / vehicle roots; subsidiary identity IDs are assigned by the allocator from a deterministic pool. The allocation strategy and valid pool bounds must be proven against the game's global resource index before implementation.
+
+## Required verification
+
+After writing temporary HI/LO outputs and before publication:
+
+- every approved old ResourceID row is absent from both variants;
+- every newly allocated full ResourceID is unique and does not collide with any scanned game BNDL ResourceID;
+- every expected new ResourceID occurs with the expected type / stream count;
+- no old imports remain for any approved mapping;
+- every updated own GameChangerID equals the mapped ResourceID low32;
+- no own-identity GameChangerID was changed without an associated ResourceID mapping;
+- every shared/global/unknown reference retained its original value and target;
+- HI/LO graph topology and cross-variant relationships remain valid;
+- all outputs reopen and pass semantic read-back before the ADDON folder is published.
+
+The conversion report should expose every node decision, every mapping, every rewritten edge/field, preserved dependencies, unresolved references, collision checks and the evidence used for each decision.
+
+## Current next gate
+
+The exact global incoming-import scan for all 58 full ResourceIDs in the Supra typed graph is being generated on the user's PC. Its result has not yet been received in this conversation. The new read-only helper `research/classify_identity_imports.py` is prepared to group these importers by source pair, other vehicle, mods and other game BNDLs. Use that result before deciding which graph nodes can be considered private.
+
+Until that report is examined, production `retarget.py` remains unchanged and continues to reject graph layouts outside the validated GT-R V4 profile. No BNDL retargeting is authorized by the two sample reports alone.
+
+## Deferred work
+
+This design does not implement FROM SCRATCH BND2/Genesys construction, model/material/texture import, or the deferred Forza Game Porter. Those remain separate milestones after generic REPLACE → ADDON identity conversion is safely validated.
