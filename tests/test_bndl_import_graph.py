@@ -1,0 +1,240 @@
+import json
+import struct
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+from research.inspect_bndl_import_graph import (
+    _read_bundle_header_and_table,
+    _read_imports,
+    build_import_catalog,
+)
+
+
+def make_bndl(resources, *, compressed=False, entry_offset=0x70):
+    table_end = entry_offset + len(resources) * 0x48
+    stored_chunks = []
+    relative_offset = 0
+    rows = []
+
+    for resource in resources:
+        chunk0 = bytes(resource.get("chunk0", b""))
+        stored = zlib.compress(chunk0) if compressed and chunk0 else chunk0
+        data_offset = relative_offset if stored else 0
+        if stored:
+            stored_chunks.append(stored)
+            relative_offset += len(stored)
+        rows.append({
+            **resource,
+            "chunk0": chunk0,
+            "stored": stored,
+            "data_offset": data_offset,
+        })
+
+    chunk0_blob = b"".join(stored_chunks)
+    total_size = table_end + len(chunk0_blob)
+    header = bytearray(entry_offset)
+    header[:4] = b"bnd2"
+    struct.pack_into(
+        "<HHIII", header, 4, 5, 1, total_size, len(resources), entry_offset
+    )
+    struct.pack_into("<4I", header, 0x14, table_end, 0, 0, 0)
+    struct.pack_into("<IQ", header, 0x24, 1 if compressed else 0, 0)
+
+    table = bytearray(len(resources) * 0x48)
+    for index, row in enumerate(rows):
+        off = index * 0x48
+        struct.pack_into("<Q", table, off, row["resource_id"])
+        us_words = [len(row["chunk0"]), 0, 0, 0]
+        cs_words = [len(row["stored"]), 0, 0, 0]
+        data_offsets = [row["data_offset"], 0, 0, 0]
+        struct.pack_into("<4I", table, off + 0x08, *us_words)
+        struct.pack_into("<4I", table, off + 0x18, *cs_words)
+        struct.pack_into("<4I", table, off + 0x28, *data_offsets)
+        struct.pack_into(
+            "<2I", table, off + 0x38,
+            row.get("import_offset", 0), row["type_id"],
+        )
+        struct.pack_into(
+            "<HBBI", table, off + 0x40,
+            row.get("import_count", 0), 0, row.get("stream", 0), 0,
+        )
+    return bytes(header) + bytes(table) + chunk0_blob
+
+
+def owner_resource(resource_id, type_id, imports, *, stream=1, import_offset=0x10):
+    data = bytearray(import_offset + len(imports) * 16)
+    for index, target in enumerate(imports):
+        struct.pack_into(
+            "<QII", data, import_offset + index * 16,
+            target, 0x80000010 + index * 8, 0,
+        )
+    return {
+        "resource_id": resource_id,
+        "type_id": type_id,
+        "stream": stream,
+        "import_offset": import_offset,
+        "import_count": len(imports),
+        "chunk0": bytes(data),
+    }
+
+
+def plain_resource(resource_id, type_id, *, stream=0):
+    return {
+        "resource_id": resource_id,
+        "type_id": type_id,
+        "stream": stream,
+        "import_offset": 0,
+        "import_count": 0,
+        "chunk0": b"",
+    }
+
+
+class BndlImportGraphTests(unittest.TestCase):
+    def test_reads_import_table_from_compressed_chunk0_only(self):
+        target_id = 0x0100000000001234
+        owner = owner_resource(0x010000000000AAAA, 0x207, [target_id])
+        target = plain_resource(target_id, 0x81)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "COMPRESSED.BNDL"
+            path.write_bytes(make_bndl([owner, target], compressed=True))
+            endian, compressed, resources = _read_bundle_header_and_table(path)
+            imports = _read_imports(path, endian, compressed, resources[0])
+
+        self.assertEqual(endian, "<")
+        self.assertTrue(compressed)
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(imports[0]["target_resource_id"], target_id)
+        self.assertEqual(imports[0]["raw_offset"], 0x80000010)
+        self.assertEqual(imports[0]["offset"], 0x10)
+        self.assertTrue(imports[0]["raw_offset_high_bit"])
+
+    def test_builds_exact_64_bit_target_matches_across_multiple_bundles(self):
+        target_id = 0x0100000000001234
+        other_id = 0x0100000000005678
+        owner = owner_resource(
+            0x010000000000AAAA, 0x207, [target_id, other_id, 0x0100000000009999]
+        )
+        report = {
+            "source_vehicle_id": 435169,
+            "variants": {
+                "HI": {
+                    "objects": [{
+                        "resource_id": "0x010000000000AAAA",
+                        "root_schema": "Fixture.VehicleSound",
+                        "unique_id_fields": [{
+                            "value": 0x1234,
+                            "is_resource_own_id": False,
+                            "schema": "Fixture.SoundRefs",
+                            "schema_path": ["Fixture.VehicleSound", "Fixture.SoundRefs"],
+                            "field_hash": "0x5B91DF69",
+                            "field_index": 5,
+                            "array_index": 0,
+                        }],
+                    }]
+                }
+            },
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "A.BNDL").write_bytes(make_bndl([
+                owner,
+                plain_resource(target_id, 0x81, stream=1),
+            ]))
+            nested = root / "OTHER"
+            nested.mkdir()
+            (nested / "B.BNDL").write_bytes(make_bndl([
+                plain_resource(target_id, 0x81, stream=2),
+                plain_resource(other_id, 0x15, stream=3),
+            ]))
+            report_path = root / "identity.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+
+            result = build_import_catalog(
+                root,
+                report_paths=[report_path],
+                source_types={0x207},
+            )
+
+        self.assertEqual(result["summary"]["bundle_files_scanned"], 2)
+        self.assertEqual(result["summary"]["filtered_import_edges"], 3)
+        edge = next(
+            item for item in result["edges"]
+            if item["target_resource_id"] == f"0x{target_id:016X}"
+        )
+        self.assertEqual(edge["target_match_count"], 2)
+        self.assertEqual(
+            {item["bundle"] for item in edge["target_matches_in_scanned_bundles"]},
+            {"A.BNDL", "OTHER/B.BNDL"},
+        )
+        self.assertEqual(edge["matched_report_uses"][0]["field_hash"], "0x5B91DF69")
+        unresolved = next(
+            item for item in result["edges"]
+            if item["target_resource_id"] == "0x0100000000009999"
+        )
+        self.assertFalse(unresolved["target_resolved_in_scan"])
+
+    def test_filters_edges_by_report_reference_values(self):
+        wanted = 0x0100000000001111
+        ignored = 0x0100000000002222
+        owner = owner_resource(0x010000000000AAAA, 0x15, [wanted, ignored])
+        report = {
+            "variants": {
+                "HI": {
+                    "objects": [{
+                        "resource_id": "0x010000000000AAAA",
+                        "root_schema": "Fixture.Owner",
+                        "unique_id_fields": [{
+                            "value": 0x1111, "is_resource_own_id": False,
+                        }],
+                    }]
+                }
+            }
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "OWNER.BNDL").write_bytes(make_bndl([
+                owner,
+                plain_resource(wanted, 0x81),
+                plain_resource(ignored, 0x81),
+            ]))
+            report_path = root / "report.json"
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = build_import_catalog(root, report_paths=[report_path])
+
+        self.assertEqual(result["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            result["edges"][0]["target_resource_id"],
+            f"0x{wanted:016X}",
+        )
+
+    def test_source_type_filter_can_select_vehicle_sound_imports(self):
+        target_id = 0x0100000000001234
+        vehicle_sound = owner_resource(0x010000000000AAAA, 0x207, [target_id])
+        unrelated = owner_resource(
+            0x010000000000BBBB, 0x15, [0x0100000000009999]
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "VEHICLE.BNDL").write_bytes(make_bndl([
+                vehicle_sound,
+                unrelated,
+                plain_resource(target_id, 0x81),
+            ]))
+            result = build_import_catalog(root, source_types={0x207})
+
+        self.assertEqual(result["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(result["edges"][0]["source_type_id"], "0x207")
+        self.assertEqual(result["edges"][0]["target_resolved_in_scan"], True)
+
+    def test_requires_a_reference_or_source_type_filter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "EMPTY.BNDL").write_bytes(make_bndl([]))
+            with self.assertRaisesRegex(ValueError, "at least one"):
+                build_import_catalog(root)
+
+
+if __name__ == "__main__":
+    unittest.main()
