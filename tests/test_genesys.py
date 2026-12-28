@@ -109,6 +109,27 @@ class GenesysSchemaTests(unittest.TestCase):
         self.assertEqual(inline_value.storage_ops, ())
         self.assertTrue(inline_value.is_inline)
 
+    def test_array_count_property_pointer_resolves_the_declared_field(self):
+        owner_id = 0x0100000000009100
+        array_field = FieldSchema(
+            0, 0, 0x11C, 0x11111111, 4, 0x20, 1, 4, 0x09, 0,
+            owner_resource_id=owner_id, table_entry_offset=0x100,
+        )
+        count_field = FieldSchema(
+            0, 0, 0, 0x22222222, 1, 0x24, 1, 1, 0, 1,
+            owner_resource_id=owner_id, table_entry_offset=0x11C,
+        )
+        schema = TypeSchema(owner_id, 0x9100, "CountedArray", 7, 0x28, 2, 0, [array_field, count_field], 0x100)
+        db = TypeDatabase([])
+        db.schemas[owner_id] = schema
+
+        resolved = db.resolve_array_count_field(schema, array_field)
+        self.assertIs(resolved, count_field)
+
+        array_field.count_pointer = 0x120  # points between field-table entries
+        with self.assertRaisesRegex(BundleError, "does not identify"):
+            db.resolve_array_count_field(schema, array_field)
+
     def test_extract_and_update_schema_declared_unique_id(self):
         bundle = make_bundle(0x010000000006A3E1, 435169)
         # Round-trip through the actual BND2 encoder/decoder before schema parsing.
