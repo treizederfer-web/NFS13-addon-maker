@@ -622,8 +622,8 @@ class ResourceTypeNameTests(unittest.TestCase):
         model.type_id = 0x051
         unknown = make_physical_child(unknown_id, 15)
         unknown.type_id = 0x0FE
-        self._append_import(model, unknown_id, 0x10)
-        self._append_import(graphics_root, model_id, 0x30)
+        TypedResourceGraphWalkTests._append_import(model, unknown_id, 0x10)
+        TypedResourceGraphWalkTests._append_import(graphics_root, model_id, 0x30)
         hi.resources.extend((model, unknown))
 
         report = inspect_pair(hi, lo, SOURCE_ID)
