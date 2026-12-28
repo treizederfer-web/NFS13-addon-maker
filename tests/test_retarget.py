@@ -15,6 +15,7 @@ from nfs13_addon_maker.retarget import (
     verify_retargeted_bundle,
 )
 from nfs13_addon_maker.performance import resolve_performance_resources
+from research.inspect_resource_graph import inspect_pair
 
 SOURCE_ID = 435169
 TARGET_ID = 2000000100
@@ -336,3 +337,62 @@ class RetargetProfileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TypedResourceGraphWalkTests(unittest.TestCase):
+    @staticmethod
+    def _append_import(resource: Resource, target_resource_id: int, offset: int) -> None:
+        chunk0 = bytearray(resource.chunks[0])
+        resource.import_offset = len(chunk0)
+        resource.import_count = 1
+        chunk0.extend(struct.pack("<QII", target_resource_id, offset, 0))
+        resource.set_chunk(0, bytes(chunk0))
+
+    def test_graph_walk_follows_graphics_and_convex_hull_imports(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        nested_hull_id = 0x0100000200000000 | (SOURCE_ID + 5442)
+        nested_graphics_id = 0x0103000100000000 | (SOURCE_ID + 7000)
+
+        for bundle in (hi, lo):
+            graphics_root = next(
+                resource for resource in bundle.resources
+                if resource.type_id == TYPE_GRAPHICS_SPEC
+                and (resource.resource_id & 0xFFFFFFFF) == SOURCE_ID
+            )
+            hull = make_physical_child(nested_hull_id, 9)
+            hull.type_id = TYPE_CONVEX_HULL
+            nested_graphics = Resource(
+                resource_id=nested_graphics_id,
+                type_id=TYPE_GRAPHICS_SPEC,
+                stream=0,
+                flags=0,
+                padding=0,
+                import_offset=0,
+                import_count=0,
+                uncompressed_alignment=[0, 0, 0, 0],
+                stored_alignment=[0, 0, 0, 0],
+                chunks=[b"nested-graphics", b"", b"", b""],
+                stored_chunks=[None, None, None, None],
+            )
+            self._append_import(graphics_root, nested_hull_id, 0x18)
+            self._append_import(hull, nested_graphics_id, 0x20)
+            bundle.resources.extend((hull, nested_graphics))
+
+        report = inspect_pair(hi, lo, SOURCE_ID)
+        hi_nodes = {
+            int(node["resource_id"], 16)
+            for node in report["variants"]["HI"]["nodes"]
+        }
+        self.assertIn(nested_hull_id, hi_nodes)
+        self.assertIn(nested_graphics_id, hi_nodes)
+
+        hi_edges = report["variants"]["HI"]["edges"]
+        self.assertTrue(any(
+            edge["resource_id"] == f"0x{nested_hull_id:016X}"
+            for edge in hi_edges
+        ))
+        self.assertTrue(any(
+            edge["resource_id"] == f"0x{nested_graphics_id:016X}"
+            for edge in hi_edges
+        ))
