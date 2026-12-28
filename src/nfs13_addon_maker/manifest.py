@@ -23,6 +23,11 @@ def build_addon_manifest(
     for key, value in (("vehicleId", vehicle_id), ("donorVehicleId", donor_vehicle_id), ("manufacturerId", manufacturer_id)):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 0xFFFFFFFF:
             raise ValueError(f"{key} must be a positive uint32")
+    # NFS13Fix's EasyDrive child selector parses the decimal VehicleId as a
+    # signed 32-bit integer. The inclusive INT32_MAX boundary is valid;
+    # donorVehicleId and manufacturerId remain ordinary positive uint32 values.
+    if vehicle_id > 0x7FFFFFFF:
+        raise ValueError("vehicleId must not exceed EasyDrive's signed 32-bit maximum (2147483647)")
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a non-empty string")
     if manufacturer_name is not None and (not isinstance(manufacturer_name, str) or not manufacturer_name.strip()):
