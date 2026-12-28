@@ -92,7 +92,8 @@ class IdentityImportClassificationTests(unittest.TestCase):
         edges = [
             make_edge(COMPONENT, "VEHICLES/VEH_122682_HI.BNDL"),
             make_edge(COMPONENT, "VEHICLES/VEH_435169_LO.BNDL"),
-            make_edge(COMPONENT, "mods/TestAddon/VEH_999999_HI.BNDL"),
+            # Even a same-basename HI file under mods is still a mod owner.
+            make_edge(COMPONENT, "mods/TestAddon/VEH_122682_HI.BNDL"),
             make_edge(HULL, "HAWAII/SURFACELIST.BNDL"),
         ]
         result = classify_identity_imports(make_graph(), make_import_catalog(edges))
