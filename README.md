@@ -127,8 +127,8 @@ The targeted update does not repeat REPLACE → ADDON identity retargeting and d
 CLI equivalent:
 
 ```powershell
-.\\run.ps1 update-addon `
-    --addon-dir "D:\\Path\\To\\ADDON_SKYLINE_2027" `
+.\run.ps1 update-addon `
+    --addon-dir "D:\Path\To\ADDON_SKYLINE_2027" `
     --power-hp 405 `
     --peak-torque-nm 475 `
     --peak-torque-rpm 4000 `
