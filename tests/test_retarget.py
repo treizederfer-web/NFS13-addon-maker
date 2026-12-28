@@ -6,7 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-from nfs13_addon_maker.bndl import Bundle, Resource, PLATFORM_PC
+from nfs13_addon_maker.bndl import Bundle, BundleError, Resource, PLATFORM_PC
 from nfs13_addon_maker.genesys import TYPE_GENESYS, TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC, UNIQUE_ID_TYPE
 from nfs13_addon_maker.cli import main as cli_main
 from nfs13_addon_maker.retarget import (
@@ -14,6 +14,7 @@ from nfs13_addon_maker.retarget import (
     apply_retarget_plan,
     verify_retargeted_bundle,
 )
+from nfs13_addon_maker.performance import resolve_performance_resources
 
 SOURCE_ID = 435169
 TARGET_ID = 2000000100
@@ -91,7 +92,7 @@ def make_physical_child(resource_id: int, index: int) -> Resource:
     )
 
 
-def make_variant(variant: str) -> Bundle:
+def make_variant(variant: str, *, include_v4_children: bool = True) -> Bundle:
     handling_id = NS_OBJECT | (SOURCE_ID + 23)
     child_ids = [NS_OBJECT | (SOURCE_ID + delta) for delta in range(4, 9)]
     component_id = NS_OBJECT | SOURCE_ID
@@ -104,9 +105,12 @@ def make_variant(variant: str) -> Bundle:
         make_schema(0x2834, "Genesys.Gen.HandlingBehaviour", 0x40, [(0x0C, UNIQUE_ID_TYPE)]),
         make_schema(0x27D6, "Genesys.Gen.Engine", 0xF0, [(0xEC, UNIQUE_ID_TYPE)]),
         make_object(component_id, 0x2AA1, 0x80, 0x5C, SOURCE_ID, [(0x44, handling_id)]),
-        make_object(physical_id, 0x279D, 0x50, 0x0C, SOURCE_ID,
-                    [(0x20 + index * 4, child_id) for index, child_id in enumerate(child_ids)]),
-        *[make_physical_child(child_id, index) for index, child_id in enumerate(child_ids)],
+        make_object(
+            physical_id, 0x279D, 0x50, 0x0C, SOURCE_ID,
+            [(0x20 + index * 4, child_id) for index, child_id in enumerate(child_ids)]
+            if include_v4_children else [],
+        ),
+        *([make_physical_child(child_id, index) for index, child_id in enumerate(child_ids)] if include_v4_children else []),
         Resource(
             resource_id=graphics_id, type_id=TYPE_GRAPHICS_SPEC, stream=0, flags=0, padding=0,
             import_offset=0, import_count=0,
@@ -131,6 +135,20 @@ def make_variant(variant: str) -> Bundle:
 
 
 class RetargetProfileTests(unittest.TestCase):
+    def test_physical_root_discovery_does_not_require_v4_five_child_pattern(self):
+        hi = make_variant("HI", include_v4_children=False)
+        lo = make_variant("LO", include_v4_children=False)
+
+        source_id, roots = resolve_performance_resources(hi, lo)
+
+        self.assertEqual(source_id, SOURCE_ID)
+        self.assertEqual(set(roots), {"HI", "LO"})
+        for variant in ("HI", "LO"):
+            self.assertEqual(roots[variant].physical_definition.resource_id & 0xFFFFFFFF, SOURCE_ID)
+            self.assertEqual(roots[variant].handling_resource.resource_id & 0xFFFFFFFF, SOURCE_ID + 23)
+        with self.assertRaisesRegex(BundleError, "does not import all five validated child IDs"):
+            create_retarget_plan(hi, lo, TARGET_ID)
+
     def test_synthetic_pc_replace_bundle_pair_plan_and_roundtrip(self):
         hi = make_variant("HI")
         lo = make_variant("LO")
