@@ -202,8 +202,20 @@ def cmd_convert(args: argparse.Namespace) -> int:
         )
 
     output_dir = Path(args.output)
-    if output_dir.exists():
-        raise BundleError(f"output directory already exists; refusing to overwrite: {output_dir}")
+    output_exists = output_dir.exists() or output_dir.is_symlink()
+    if output_exists:
+        if not args.overwrite:
+            raise BundleError(
+                f"output directory already exists; pass --overwrite to replace this ADDON: {output_dir}"
+            )
+        _validate_existing_output_directory(output_dir, args.vehicle_id)
+
+    resolved_output = output_dir.resolve()
+    for source_path in (hi_path, lo_path):
+        resolved_source = source_path.resolve()
+        if resolved_source == resolved_output or resolved_output in resolved_source.parents:
+            raise BundleError("output directory must not contain either source HI/LO BNDL")
+
     output_dir.parent.mkdir(parents=True, exist_ok=True)
 
     write_stats = apply_retarget_plan(hi, lo, id_map, identities)
@@ -220,6 +232,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
     )
     report["addon_json"] = manifest
     report["resource_write"] = write_stats
+    report["overwrite"] = {
+        "requested": bool(args.overwrite),
+        "existing_output_replaced": output_exists,
+        "strategy": "validated_complete_folder_replacement" if output_exists else "new_folder",
+        "same_vehicle_id_required": True,
+    }
 
     temp_dir = Path(tempfile.mkdtemp(prefix=output_dir.name + ".tmp_", dir=output_dir.parent))
     try:
@@ -256,13 +274,84 @@ def cmd_convert(args: argparse.Namespace) -> int:
         report_path = temp_dir / "conversion-report.json"
         report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         # Publish only after BNDL read-back and semantic retarget checks pass.
-        os.replace(temp_dir, output_dir)
+        _publish_output_directory(
+            temp_dir, output_dir, overwrite=bool(args.overwrite), vehicle_id=args.vehicle_id
+        )
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
 
     _print_json(report)
     return 0
+
+
+def _validate_existing_output_directory(output_dir: Path, vehicle_id: int) -> None:
+    """Fail closed unless the target is an Addon Maker folder for this same vehicle ID."""
+    if output_dir.is_symlink():
+        raise BundleError(f"refusing to replace a symlink destination: {output_dir}")
+    if not output_dir.is_dir():
+        raise BundleError(f"overwrite target is not a directory: {output_dir}")
+
+    manifest_path = output_dir / "addon.json"
+    if not manifest_path.is_file():
+        raise BundleError(
+            "overwrite is allowed only for an existing Addon Maker folder containing addon.json"
+        )
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BundleError(f"cannot validate existing ADDON manifest: {manifest_path}") from exc
+    if not isinstance(manifest, dict) or manifest.get("vehicleId") != vehicle_id:
+        raise BundleError(
+            "existing ADDON vehicleId does not match the requested vehicleId; "
+            "choose its original ID or a new output folder"
+        )
+
+    for variant in ("HI", "LO"):
+        expected = output_dir / f"VEH_{vehicle_id}_{variant}.BNDL"
+        if not expected.is_file():
+            raise BundleError(
+                f"overwrite target is missing the expected {variant} bundle: {expected.name}"
+            )
+
+
+def _publish_output_directory(
+    temp_dir: Path, output_dir: Path, *, overwrite: bool, vehicle_id: int
+) -> bool:
+    """Publish a verified folder, optionally swapping out a validated previous ADDON."""
+    output_exists = output_dir.exists() or output_dir.is_symlink()
+    if not output_exists:
+        os.replace(temp_dir, output_dir)
+        return False
+
+    if not overwrite:
+        raise BundleError(f"output directory appeared during conversion; refusing to overwrite: {output_dir}")
+    _validate_existing_output_directory(output_dir, vehicle_id)
+
+    backup_dir = Path(tempfile.mkdtemp(prefix=output_dir.name + ".backup_", dir=output_dir.parent))
+    backup_dir.rmdir()
+    os.replace(output_dir, backup_dir)
+    try:
+        os.replace(temp_dir, output_dir)
+    except Exception:
+        try:
+            os.replace(backup_dir, output_dir)
+        except OSError as restore_error:
+            raise BundleError(
+                f"new ADDON publish failed and rollback could not restore the previous folder; "
+                f"the previous folder is preserved at: {backup_dir}"
+            ) from restore_error
+        raise
+
+    try:
+        shutil.rmtree(backup_dir)
+    except OSError as cleanup_error:
+        print(
+            f"WARNING: new ADDON is installed, but the previous backup could not be removed: "
+            f"{backup_dir} ({cleanup_error})",
+            file=sys.stderr,
+        )
+    return True
 
 
 def _sha256(path: Path) -> str:
@@ -323,7 +412,12 @@ def build_parser() -> argparse.ArgumentParser:
     convert.add_argument("--year", type=int, default=None)
     _add_performance_arguments(convert)
     _add_vehicle_configuration_arguments(convert)
-    convert.add_argument("--output", required=True, help="new output folder; must not already exist")
+    convert.add_argument("--output", required=True, help="ADDON output folder")
+    convert.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace a validated existing Addon Maker folder for the same vehicle ID",
+    )
     convert.add_argument("--dry-run", action="store_true", help="analyse only; do not write files")
     convert.set_defaults(func=cmd_convert)
     return parser
