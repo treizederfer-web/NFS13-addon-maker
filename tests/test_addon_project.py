@@ -72,13 +72,9 @@ class ExistingAddonProjectTests(unittest.TestCase):
 
     def test_manifest_values_are_used_when_both_bundle_fingerprints_match(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            addon = root / "ADDON_TEST"
-            addon.mkdir()
+            addon = self.make_addon(Path(temp), with_report=False)
             hi = addon / "VEH_2000000100_HI.BNDL"
             lo = addon / "VEH_2000000100_LO.BNDL"
-            hi.write_bytes(b"synthetic HI")
-            lo.write_bytes(b"synthetic LO")
             custom = {
                 **SPEC,
                 "transmission": "AWD",
@@ -89,7 +85,9 @@ class ExistingAddonProjectTests(unittest.TestCase):
                     "LO": hashlib.sha256(lo.read_bytes()).hexdigest(),
                 },
             }
-            self.make_addon(root, custom_performance=custom)
+            manifest = json.loads((addon / "addon.json").read_text(encoding="utf-8"))
+            manifest["custom_performance"] = custom
+            (addon / "addon.json").write_text(json.dumps(manifest), encoding="utf-8")
 
             with patch("nfs13_addon_maker.addon_project.Bundle.open") as open_bundle:
                 project = load_existing_addon(addon)
@@ -131,13 +129,9 @@ class ExistingAddonProjectTests(unittest.TestCase):
     def test_external_bundle_change_invalidates_manifest_sheet_and_triggers_fallback(self):
         fallback = {**SPEC, "power_hp": 530.0, "top_speed_kmh": 310.0}
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            addon = root / "ADDON_TEST"
-            addon.mkdir()
+            addon = self.make_addon(Path(temp), with_report=False)
             hi = addon / "VEH_2000000100_HI.BNDL"
             lo = addon / "VEH_2000000100_LO.BNDL"
-            hi.write_bytes(b"original HI")
-            lo.write_bytes(b"original LO")
             stale = {
                 **SPEC,
                 "transmission": "RWD",
@@ -148,7 +142,9 @@ class ExistingAddonProjectTests(unittest.TestCase):
                     "LO": hashlib.sha256(lo.read_bytes()).hexdigest(),
                 },
             }
-            self.make_addon(root, custom_performance=stale)
+            manifest = json.loads((addon / "addon.json").read_text(encoding="utf-8"))
+            manifest["custom_performance"] = stale
+            (addon / "addon.json").write_text(json.dumps(manifest), encoding="utf-8")
             hi.write_bytes(b"externally modified HI")
 
             with (
