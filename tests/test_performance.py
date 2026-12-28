@@ -170,7 +170,7 @@ class PerformanceModelTests(unittest.TestCase):
             field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 4, 0x14, 0x01),
         ])
         physical_schema = TypeSchema(physical_resource_id, 0x279E, "PhysicalDefinition", 7, 0x54, 2, 0, [
-            field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x01),
+            field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x09),
             field(float_type, HASH_MAIN_RIGID_BODY_INDEX, 4, 0x48),
             field(float_type, HASH_RIGID_BODIES_COUNT, 2, 0x4C),
         ])
@@ -280,7 +280,7 @@ class PerformanceModelTests(unittest.TestCase):
         db = TypeDatabase([])
         db.schemas[nested_id] = nested
         pointer_field = FieldSchema(nested_id, 0, 0, 0x12345678, 4, 0x20, 1, 4, 0x01, 0)
-        with self.assertRaisesRegex(BundleError, "field flags"):
+        with self.assertRaisesRegex(BundleError, "expected inline storage"):
             _resolve_inline_xy(db, pointer_field, "TangentIn")
 
         wrong_type_id = 0x0100000000009102
