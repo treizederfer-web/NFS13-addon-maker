@@ -1056,6 +1056,163 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
     return report
 
 
+
+def _golden_section_maximum(function, left: float, right: float) -> tuple[float, float]:
+    """Return (x, f(x)) for a bounded local maximum."""
+    ratio = (math.sqrt(5.0) - 1.0) / 2.0
+    x1 = right - ratio * (right - left)
+    x2 = left + ratio * (right - left)
+    y1, y2 = function(x1), function(x2)
+    for _ in range(64):
+        if y1 < y2:
+            left, x1, y1 = x1, x2, y2
+            x2 = left + ratio * (right - left)
+            y2 = function(x2)
+        else:
+            right, x2, y2 = x2, x1, y1
+            x1 = right - ratio * (right - left)
+            y1 = function(x1)
+    x = (left + right) * 0.5
+    return x, function(x)
+
+
+def read_custom_performance_from_layout(
+    layout_report: dict[str, Any],
+    *,
+    variant: str = "HI",
+) -> dict[str, float | int]:
+    """Derive the seven UI technical-sheet values from a read-only layout report.
+
+    The current PC Genesys layout already stores torque-curve X coordinates and
+    RPM scalars in RPM, torque in Nm, rigid-body masses in kg, and aerodynamic
+    DesignTopSpeed in mph. Power is derived from the actual Hermite torque curve
+    using HP = Nm * RPM / 7127.0. DesignTopSpeed is converted to km/h. Boost
+    speed is intentionally excluded because it is the nitrous/boost ceiling.
+    """
+    variants = layout_report.get("variants")
+    if not isinstance(variants, dict) or variant not in variants:
+        raise BundleError(f"physical layout has no {variant} variant")
+    data = variants[variant]
+    scalars = data.get("power_curve_scalars")
+    if not isinstance(scalars, dict):
+        raise BundleError(f"{variant}: physical layout is missing power-curve scalars")
+
+    def scalar_value(key: str) -> float:
+        item = scalars.get(key)
+        if not isinstance(item, dict) or "value" not in item:
+            raise BundleError(f"{variant}: physical layout is missing Power_curve.{key}")
+        value = float(item["value"])
+        if not math.isfinite(value):
+            raise BundleError(f"{variant}: Power_curve.{key} is not finite")
+        return value
+
+    redline_rpm = scalar_value("redline_rpm")
+    peak_torque_rpm = scalar_value("peak_torque_rpm")
+    peak_torque_nm = scalar_value("peak_torque_nm")
+
+    raw_points = data.get("torque_points_raw")
+    if not isinstance(raw_points, list) or len(raw_points) < 2:
+        raise BundleError(f"{variant}: torque curve needs at least two readable points")
+
+    knots: list[TorqueKnot] = []
+    linear_points: list[tuple[float, float]] = []
+    tangents_available = True
+    for index, point in enumerate(raw_points):
+        if not isinstance(point, dict):
+            raise BundleError(f"{variant}: torque point {index} is malformed")
+        xy = point.get("parent_xy_float2")
+        if not isinstance(xy, list) or len(xy) != 2:
+            raise BundleError(f"{variant}: torque point {index} has no readable XY float2")
+        rpm, torque_nm = float(xy[0]), float(xy[1])
+        if not math.isfinite(rpm) or not math.isfinite(torque_nm):
+            raise BundleError(f"{variant}: torque point {index} contains a non-finite value")
+        linear_points.append((rpm, torque_nm))
+
+        tangent_in = point.get("tangent_in_xy_float2")
+        tangent_out = point.get("tangent_out_xy_float2")
+        if (
+            not isinstance(tangent_in, list) or len(tangent_in) != 2
+            or not isinstance(tangent_out, list) or len(tangent_out) != 2
+        ):
+            tangents_available = False
+        else:
+            ti = (float(tangent_in[0]), float(tangent_in[1]))
+            to = (float(tangent_out[0]), float(tangent_out[1]))
+            if (
+                not all(math.isfinite(value) for value in (*ti, *to))
+                or ti[0] == 0.0 or to[0] == 0.0
+            ):
+                tangents_available = False
+            knots.append(TorqueKnot(rpm, torque_nm, ti, to))
+
+    if any(right[0] <= left[0] for left, right in zip(linear_points, linear_points[1:])):
+        raise BundleError(f"{variant}: torque-curve RPM coordinates are not strictly increasing")
+
+    use_hermite = tangents_available and len(knots) == len(linear_points)
+
+    def torque_at(rpm: float) -> float:
+        if use_hermite:
+            return _hermite_value_and_slope(tuple(knots), rpm)[0]
+        if rpm <= linear_points[0][0]:
+            return linear_points[0][1]
+        if rpm >= linear_points[-1][0]:
+            return linear_points[-1][1]
+        for (x0, y0), (x1, y1) in zip(linear_points, linear_points[1:]):
+            if x0 <= rpm <= x1:
+                amount = (rpm - x0) / (x1 - x0)
+                return y0 + (y1 - y0) * amount
+        raise BundleError(f"{variant}: cannot interpolate torque at {rpm:g} RPM")
+
+    def power_at(rpm: float) -> float:
+        return torque_at(rpm) * rpm / HP_RPM_PER_NM
+
+    best_rpm = linear_points[0][0]
+    best_hp = power_at(best_rpm)
+    for (left_rpm, _), (right_rpm, _) in zip(linear_points, linear_points[1:]):
+        sample_count = 256
+        xs = [
+            left_rpm + (right_rpm - left_rpm) * index / sample_count
+            for index in range(sample_count + 1)
+        ]
+        ys = [power_at(value) for value in xs]
+        candidates = [(xs[0], ys[0]), (xs[-1], ys[-1])]
+        for index in range(1, sample_count):
+            if ys[index] >= ys[index - 1] and ys[index] >= ys[index + 1]:
+                candidates.append(
+                    _golden_section_maximum(power_at, xs[index - 1], xs[index + 1])
+                )
+        candidate_rpm, candidate_hp = max(candidates, key=lambda item: item[1])
+        if candidate_hp > best_hp:
+            best_rpm, best_hp = candidate_rpm, candidate_hp
+
+    physical = data.get("physical_mass_layout")
+    if not isinstance(physical, dict) or "total_mass_kg" not in physical:
+        raise BundleError(f"{variant}: physical layout is missing total rigid-body mass")
+    mass_kg = float(physical["total_mass_kg"])
+
+    aerodynamic = data.get("aerodynamic")
+    if not isinstance(aerodynamic, dict) or "design_top_speed_mph" not in aerodynamic:
+        raise BundleError(f"{variant}: physical layout is missing AerodynamicBehaviour.DesignTopSpeed")
+    design_speed_mph = float(aerodynamic["design_top_speed_mph"])
+    top_speed_kmh = design_speed_mph * 1.609344
+
+    result: dict[str, float | int] = {
+        "power_hp": round(best_hp, 1),
+        "peak_torque_nm": round(peak_torque_nm, 1),
+        "peak_torque_rpm": int(round(peak_torque_rpm)),
+        "peak_power_rpm": int(round(best_rpm)),
+        "redline_rpm": int(round(redline_rpm)),
+        "mass_kg": round(mass_kg, 1),
+        "top_speed_kmh": round(top_speed_kmh, 1),
+    }
+    if any(
+        not math.isfinite(float(value)) or float(value) <= 0
+        for value in result.values()
+    ):
+        raise BundleError(f"{variant}: derived technical-sheet values are not all positive finite numbers")
+    return result
+
+
 def _offset_value(value: str, label: str) -> int:
     try:
         return int(value, 16)
