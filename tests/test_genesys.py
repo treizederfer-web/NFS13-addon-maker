@@ -88,6 +88,27 @@ def make_bundle(object_resource_id: int, gcid: int) -> Bundle:
 
 
 class GenesysSchemaTests(unittest.TestCase):
+    def test_field_schema_decodes_ordered_value_type_slots(self):
+        pointer_array = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x09, 0)
+        pointer_array_of_pointers = FieldSchema(0, 0, 0, 2, 4, 0, 1, 4, 0x19, 0)
+        offset_value = FieldSchema(0, 0, 0, 3, 4, 0, 1, 4, 0x03, 0)
+        inline_value = FieldSchema(0, 0, 0, 4, 8, 0, 1, 4, 0x00, 0)
+
+        self.assertEqual(pointer_array.value_type_slots, (1, 2, 0, 0))
+        self.assertEqual(pointer_array.storage_ops, (1, 2))
+        self.assertEqual(pointer_array.storage_path, "pointer -> array")
+        self.assertTrue(pointer_array.starts_with_pointer)
+        self.assertFalse(pointer_array.is_inline)
+
+        self.assertEqual(pointer_array_of_pointers.value_type_slots, (1, 2, 1, 0))
+        self.assertEqual(pointer_array_of_pointers.storage_ops, (1, 2, 1))
+        self.assertEqual(pointer_array_of_pointers.storage_path, "pointer -> array -> pointer")
+
+        self.assertEqual(offset_value.storage_ops, (3,))
+        self.assertEqual(offset_value.storage_path, "offset")
+        self.assertEqual(inline_value.storage_ops, ())
+        self.assertTrue(inline_value.is_inline)
+
     def test_extract_and_update_schema_declared_unique_id(self):
         bundle = make_bundle(0x010000000006A3E1, 435169)
         # Round-trip through the actual BND2 encoder/decoder before schema parsing.
