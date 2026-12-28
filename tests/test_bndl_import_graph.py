@@ -348,7 +348,7 @@ class BndlImportGraphTests(unittest.TestCase):
             by_id[f"0x{lo_id:016X}"]["matched_resource_graph_nodes"][0]["variant"],
             "LO",
         )
-        self.assertFalse(by_id[f"0x{hi_id:016X}"]["target_resolved_in_scan"] is False)
+        self.assertTrue(by_id[f"0x{hi_id:016X}"]["target_resolved_in_scan"])
 
     def test_resource_graph_requires_read_only_v3_metadata(self):
         graph = {

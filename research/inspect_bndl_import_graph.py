@@ -21,6 +21,11 @@ HEADER_MIN = 0x30
 SIZE_MASK = 0x0FFFFFFF
 F_COMPRESSED = 0x01
 MAX_RESOURCES = 100_000
+RESOURCE_GRAPH_PROFILES = {
+    "pc-retail-typed-resource-graph-inspection-v1",
+    "pc-retail-typed-resource-graph-inspection-v2",
+    "pc-retail-typed-resource-graph-inspection-v3",
+}
 
 
 def _parse_int(value: str) -> int:
@@ -80,9 +85,7 @@ def _read_resource_graph_targets(
             raise ValueError(f"cannot read resource graph report {path}: {exc}") from exc
 
         profile = report.get("profile")
-        if not isinstance(profile, str) or not profile.startswith(
-            "pc-retail-typed-resource-graph-inspection-v"
-        ):
+        if profile not in RESOURCE_GRAPH_PROFILES:
             raise ValueError(
                 f"{path}: unsupported resource graph profile {profile!r}"
             )
