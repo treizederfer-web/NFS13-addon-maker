@@ -145,6 +145,68 @@ class IdentityImportClassificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scan errors"):
             classify_identity_imports(make_graph(), catalog)
 
+    def test_accepts_v3_graph_with_distinct_hi_lo_node_sets(self):
+        hi_only = "0x010000020006A3E1"
+        lo_only = "0x010200010006A3E1"
+        graph = {
+            "profile": "pc-retail-typed-resource-graph-inspection-v3",
+            "source_vehicle_id": 435169,
+            "read_only": True,
+            "write_performed": False,
+            "variants": {
+                "HI": {"nodes": [{
+                    "resource_id": hi_only,
+                    "type_id": "0x015",
+                    "stream": 3,
+                    "depth_from_root": 0,
+                    "schema": {"schema_name": "Genesys.Gen.RaceCarPhysicalDefinition"},
+                    "own_identity_gcid_matches": [{
+                        "value": 435169,
+                        "field_hash": "0x655D3F5F",
+                        "field_index": 0,
+                        "field_offset": "0x0C",
+                    }],
+                }]},
+                "LO": {"nodes": [{
+                    "resource_id": lo_only,
+                    "type_id": "0x106",
+                    "stream": 0,
+                    "depth_from_root": 0,
+                    "schema": None,
+                    "own_identity_gcid_matches": [],
+                }]},
+            },
+        }
+        catalog = {
+            "profile": "pc-retail-bndl-import-reference-catalog-v1",
+            "read_only": True,
+            "filters": {
+                "exact_target_resource_ids": [hi_only, lo_only],
+                "unique_id_low32_values": 0,
+                "source_type_ids": [],
+            },
+            "summary": {"bundle_or_resource_errors": 0},
+            "edges": [
+                make_edge(hi_only, "VEHICLES/VEH_435169_HI.BNDL"),
+                make_edge(lo_only, "VEHICLES/VEH_122682_LO.BNDL"),
+            ],
+        }
+        result = classify_identity_imports(graph, catalog)
+        resources = {item["resource_id"]: item for item in result["resources"]}
+        self.assertEqual(set(resources), {hi_only, lo_only})
+        self.assertEqual(resources[hi_only]["variants"], ["HI"])
+        self.assertEqual(resources[lo_only]["variants"], ["LO"])
+        self.assertEqual(resources[hi_only]["streams_by_variant"], {"HI": [3]})
+        self.assertEqual(resources[lo_only]["streams_by_variant"], {"LO": [0]})
+        self.assertEqual(
+            resources[hi_only]["classification"],
+            "source_pair_imports_only_in_scanned_root",
+        )
+        self.assertEqual(
+            resources[lo_only]["classification"],
+            "incoming_reference_from_other_game_bndl_observed",
+        )
+
     def test_rejects_graph_that_is_not_read_only(self):
         graph = make_graph()
         graph["write_performed"] = True

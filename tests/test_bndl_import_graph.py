@@ -288,6 +288,87 @@ class BndlImportGraphTests(unittest.TestCase):
             f"0x{target_id:016X}",
         )
 
+    def test_resource_graph_v3_filters_exact_hi_lo_resource_ids(self):
+        hi_id = 0x010000020000A001
+        lo_id = 0x010100010000B002
+        low32_alias = 0x020000020000A001
+        owner = owner_resource(
+            0x010000000000AAAA, 0x015, [hi_id, lo_id, low32_alias]
+        )
+        graph = {
+            "profile": "pc-retail-typed-resource-graph-inspection-v3",
+            "source_vehicle_id": 435169,
+            "read_only": True,
+            "write_performed": False,
+            "variants": {
+                "HI": {"nodes": [{
+                    "resource_id": f"0x{hi_id:016X}",
+                    "type_id": "0x303",
+                    "stream": 2,
+                    "schema": None,
+                    "depth_from_root": 1,
+                }]},
+                "LO": {"nodes": [{
+                    "resource_id": f"0x{lo_id:016X}",
+                    "type_id": "0x106",
+                    "stream": 0,
+                    "schema": {"schema_name": "Genesys.Gen.VehicleGraphicsSpec"},
+                    "depth_from_root": 2,
+                }]},
+            },
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "OWNER.BNDL").write_bytes(make_bndl([
+                owner,
+                plain_resource(hi_id, 0x303, stream=2),
+                plain_resource(lo_id, 0x106, stream=0),
+                plain_resource(low32_alias, 0x303, stream=1),
+            ]))
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            result = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        self.assertEqual(result["summary"]["filtered_import_edges"], 2)
+        self.assertEqual(
+            result["filters"]["exact_target_resource_ids"],
+            [f"0x{hi_id:016X}", f"0x{lo_id:016X}"],
+        )
+        self.assertEqual(result["filters"]["resource_graph_resource_ids"], 2)
+        by_id = {edge["target_resource_id"]: edge for edge in result["edges"]}
+        self.assertNotIn(f"0x{low32_alias:016X}", by_id)
+        self.assertEqual(
+            by_id[f"0x{hi_id:016X}"]["matched_resource_graph_nodes"][0]["variant"],
+            "HI",
+        )
+        self.assertEqual(
+            by_id[f"0x{lo_id:016X}"]["matched_resource_graph_nodes"][0]["variant"],
+            "LO",
+        )
+        self.assertFalse(by_id[f"0x{hi_id:016X}"]["target_resolved_in_scan"] is False)
+
+    def test_resource_graph_requires_read_only_v3_metadata(self):
+        graph = {
+            "profile": "pc-retail-typed-resource-graph-inspection-v3",
+            "source_vehicle_id": 435169,
+            "read_only": True,
+            "write_performed": True,
+            "variants": {"HI": {"nodes": []}, "LO": {"nodes": []}},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "EMPTY.BNDL").write_bytes(make_bndl([]))
+            graph_path = root / "invalid-graph.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "read_only=true"):
+                build_import_catalog(
+                    root,
+                    resource_graph_report_paths=[graph_path],
+                )
+
     def test_requires_at_least_one_filter(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

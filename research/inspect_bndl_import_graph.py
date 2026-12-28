@@ -66,6 +66,80 @@ def _read_report_values(report_paths: list[Path]) -> tuple[set[int], dict[int, l
     return values, provenance
 
 
+
+def _read_resource_graph_targets(
+    report_paths: list[Path],
+) -> tuple[set[int], dict[int, list[dict[str, Any]]]]:
+    """Read exact full ResourceIDs from read-only HI/LO ResourceGraph reports."""
+    resource_ids: set[int] = set()
+    provenance: dict[int, list[dict[str, Any]]] = {}
+    for path in report_paths:
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"cannot read resource graph report {path}: {exc}") from exc
+
+        profile = report.get("profile")
+        if not isinstance(profile, str) or not profile.startswith(
+            "pc-retail-typed-resource-graph-inspection-v"
+        ):
+            raise ValueError(
+                f"{path}: unsupported resource graph profile {profile!r}"
+            )
+        if report.get("read_only") is not True or report.get("write_performed") is not False:
+            raise ValueError(
+                f"{path}: resource graph must declare read_only=true and write_performed=false"
+            )
+
+        variants = report.get("variants")
+        if not isinstance(variants, dict):
+            raise ValueError(f"{path}: missing variants object")
+
+        for variant_name in ("HI", "LO"):
+            variant = variants.get(variant_name)
+            if not isinstance(variant, dict):
+                raise ValueError(f"{path}: missing {variant_name} variant")
+            nodes = variant.get("nodes")
+            if not isinstance(nodes, list):
+                raise ValueError(f"{path}: {variant_name}.nodes must be an array")
+
+            for index, node in enumerate(nodes):
+                if not isinstance(node, dict):
+                    raise ValueError(f"{path}: {variant_name}.nodes[{index}] must be an object")
+                raw_id = node.get("resource_id")
+                try:
+                    value = int(raw_id, 16) if isinstance(raw_id, str) else raw_id
+                except ValueError as exc:
+                    raise ValueError(
+                        f"{path}: invalid {variant_name} ResourceID {raw_id!r}"
+                    ) from exc
+                if isinstance(value, bool) or not isinstance(value, int) or not (
+                    0 < value <= 0xFFFFFFFFFFFFFFFF
+                ):
+                    raise ValueError(
+                        f"{path}: {variant_name}.nodes[{index}] has invalid full uint64 ResourceID"
+                    )
+
+                resource_ids.add(value)
+                schema = node.get("schema")
+                schema_name = None
+                if isinstance(schema, dict):
+                    schema_name = schema.get("schema_name") or schema.get("name")
+                item = {
+                    "report": path.name,
+                    "source_vehicle_id": report.get("source_vehicle_id"),
+                    "variant": variant_name,
+                    "resource_type_id": node.get("type_id"),
+                    "stream": node.get("stream"),
+                    "schema": schema_name,
+                    "depth_from_root": node.get("depth_from_root"),
+                }
+                records = provenance.setdefault(value, [])
+                if item not in records:
+                    records.append(item)
+
+    return resource_ids, provenance
+
 def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str, Any]]]:
     file_size = path.stat().st_size
     with path.open("rb") as handle:
@@ -208,6 +282,7 @@ def build_import_catalog(
     report_paths: list[Path] | None = None,
     source_types: set[int] | None = None,
     target_resource_ids: set[int] | None = None,
+    resource_graph_report_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     if not bndl_root.is_dir():
         raise ValueError(f"BNDL root is not a directory: {bndl_root}")
@@ -219,11 +294,15 @@ def build_import_catalog(
         raise ValueError(f"no .BNDL files found under {bndl_root}")
 
     wanted_values, provenance = _read_report_values(report_paths or [])
+    graph_target_ids, graph_provenance = _read_resource_graph_targets(
+        resource_graph_report_paths or []
+    )
     source_types = source_types or set()
-    target_resource_ids = target_resource_ids or set()
+    target_resource_ids = set(target_resource_ids or set()) | graph_target_ids
     if not wanted_values and not source_types and not target_resource_ids:
         raise ValueError(
-            "supply at least one --report, --source-type, or exact target ResourceID filter"
+            "supply at least one --report, --resource-graph-report, --source-type, "
+            "or exact target ResourceID filter"
         )
 
     bundle_records: list[dict[str, Any]] = []
@@ -312,6 +391,7 @@ def build_import_catalog(
                     "target_match_count": len(targets),
                     "target_resolved_in_scan": bool(targets),
                     "matched_report_uses": provenance.get(target_low32, []),
+                    "matched_resource_graph_nodes": graph_provenance.get(target_id, []),
                 })
 
     resolved_edges = sum(1 for edge in edges if edge["target_resolved_in_scan"])
@@ -329,8 +409,12 @@ def build_import_catalog(
         ),
         "bndl_root": str(bndl_root),
         "source_reports": [str(path) for path in (report_paths or [])],
+        "source_resource_graph_reports": [
+            str(path) for path in (resource_graph_report_paths or [])
+        ],
         "filters": {
             "unique_id_low32_values": len(wanted_values),
+            "resource_graph_resource_ids": len(graph_target_ids),
             "source_type_ids": [f"0x{value:X}" for value in sorted(source_types)],
             "exact_target_resource_ids": [
                 f"0x{value:016X}" for value in sorted(target_resource_ids)
@@ -374,6 +458,13 @@ def main() -> int:
         help="Identity report JSON; repeat to filter target low32 values and preserve field provenance.",
     )
     parser.add_argument(
+        "--resource-graph-report",
+        action="append",
+        default=[],
+        type=Path,
+        help="Read exact full 64-bit target ResourceIDs from a ResourceGraph HI/LO report; repeatable.",
+    )
+    parser.add_argument(
         "--source-type",
         action="append",
         default=[],
@@ -408,6 +499,7 @@ def main() -> int:
             args.bndl_root,
             report_paths=args.report,
             source_types=set(args.source_type),
+            resource_graph_report_paths=args.resource_graph_report,
             target_resource_ids=target_ids,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -435,6 +527,11 @@ def main() -> int:
     )
     if summary["bundle_or_resource_errors"]:
         print(f"Bundle/resource errors: {summary['bundle_or_resource_errors']}")
+    if catalog["filters"]["resource_graph_resource_ids"]:
+        print(
+            "Exact ResourceGraph ResourceIDs: "
+            f"{catalog['filters']['resource_graph_resource_ids']}"
+        )
     return 0
 
 

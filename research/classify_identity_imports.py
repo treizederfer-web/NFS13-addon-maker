@@ -13,7 +13,11 @@ import re
 from typing import Any
 
 
-GRAPH_PROFILE = "pc-retail-typed-resource-graph-inspection-v1"
+GRAPH_PROFILES = {
+    "pc-retail-typed-resource-graph-inspection-v1",
+    "pc-retail-typed-resource-graph-inspection-v2",
+    "pc-retail-typed-resource-graph-inspection-v3",
+}
 IMPORT_PROFILE = "pc-retail-bndl-import-reference-catalog-v1"
 
 
@@ -67,10 +71,10 @@ def _bundle_category(path: str, source_names: set[str]) -> str:
 
 
 def _graph_nodes(graph: dict[str, Any]) -> dict[int, dict[str, Any]]:
-    if graph.get("profile") != GRAPH_PROFILE:
+    if graph.get("profile") not in GRAPH_PROFILES:
         raise ValueError(
-            f"resource graph must use profile {GRAPH_PROFILE!r}; "
-            f"got {graph.get('profile')!r}"
+            "resource graph must use one of "
+            f"{sorted(GRAPH_PROFILES)!r}; got {graph.get('profile')!r}"
         )
     if graph.get("read_only") is not True or graph.get("write_performed") is not False:
         raise ValueError("resource graph must explicitly declare read_only=true and write_performed=false")
@@ -96,8 +100,12 @@ def _graph_nodes(graph: dict[str, Any]) -> dict[int, dict[str, Any]]:
             if schema:
                 entry["schemas"].add(schema.get("schema_name") or schema.get("name") or "<unknown>")
             entry["variants"].add(variant)
-            entry["streams_by_variant"][variant] = node.get("stream")
-            entry["depths_by_variant"][variant] = node.get("depth_from_root")
+            variant_streams = entry["streams_by_variant"].setdefault(variant, set())
+            if node.get("stream") is not None:
+                variant_streams.add(node.get("stream"))
+            variant_depths = entry["depths_by_variant"].setdefault(variant, set())
+            if node.get("depth_from_root") is not None:
+                variant_depths.add(node.get("depth_from_root"))
             for identity in node.get("own_identity_gcid_matches", []):
                 item = {
                     "variant": variant,
@@ -113,6 +121,14 @@ def _graph_nodes(graph: dict[str, Any]) -> dict[int, dict[str, Any]]:
         entry["type_ids"] = sorted(x for x in entry["type_ids"] if x is not None)
         entry["schemas"] = sorted(entry["schemas"])
         entry["variants"] = sorted(entry["variants"])
+        entry["streams_by_variant"] = {
+            variant: sorted(values)
+            for variant, values in sorted(entry["streams_by_variant"].items())
+        }
+        entry["depths_by_variant"] = {
+            variant: sorted(values)
+            for variant, values in sorted(entry["depths_by_variant"].items())
+        }
     return nodes
 
 
