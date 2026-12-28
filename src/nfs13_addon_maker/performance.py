@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import math
 import struct
+from types import SimpleNamespace
 from typing import Any
 
 from .bndl import Bundle, BundleError, Resource
@@ -438,12 +439,103 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     }
 
 
-def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | None = None) -> dict[str, Any]:
-    """Read-only Genesys schema walk that returns independent HI/LO write offsets."""
-    from .retarget import _identify_bundle, detect_source_vehicle_id
+def _unique_resource(resources: list[Resource], label: str, variant: str) -> Resource:
+    unique_ids = {resource.resource_id for resource in resources}
+    if not unique_ids:
+        raise BundleError(f"{variant}: could not locate {label} from Genesys data")
+    if len(unique_ids) > 1:
+        choices = ", ".join(f"{resource_id:#018x}" for resource_id in sorted(unique_ids))
+        raise BundleError(f"{variant}: ambiguous {label} resources ({choices}); refusing to guess")
+    return min(resources, key=lambda resource: resource.stream)
+
+
+def resolve_performance_resources(
+    hi: Bundle,
+    lo: Bundle,
+    source_vehicle_id: int | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Locate only the physical writer roots; do not invoke the identity retarget profile.
+
+    This deliberately does not require VehicleGraphicsSpec or the V4-specific
+    five-child PhysicalDefinition import pattern. Those belong to identity
+    retargeting, not to read-only physical inspection or the generic writer.
+    """
+    from .retarget import _get_gcid, detect_source_vehicle_id
 
     bundles = [hi, lo]
     source_id = source_vehicle_id if source_vehicle_id is not None else detect_source_vehicle_id(bundles)
+    type_db = TypeDatabase(bundles)
+    roots: dict[str, Any] = {}
+
+    for variant, bundle in (("HI", hi), ("LO", lo)):
+        components: list[Resource] = []
+        physicals: list[Resource] = []
+        for resource in bundle.resources:
+            if resource.type_id != TYPE_OBJECT:
+                continue
+            schema = object_schema(resource, type_db, bundle.endian)
+            if schema is None:
+                continue
+            gcid = _get_gcid(resource, type_db, bundle.endian)
+            if gcid != source_id:
+                continue
+            if schema.schema_id == 0x2AA1:  # VehicleComponent
+                components.append(resource)
+            elif schema.schema_id == SCHEMA_RACE_PHYSICAL:
+                physicals.append(resource)
+
+        component = _unique_resource(components, "VehicleComponent", variant)
+        physical = _unique_resource(physicals, "RaceCarPhysicalDefinition", variant)
+
+        # Prefer actual import edges from VehicleComponent. Resolve any imported
+        # resource whose Genesys schema says HandlingBehaviour; no child-ID window
+        # or +4..+8 physical-resource pattern is assumed here.
+        imported_ids = {
+            imported.resource_id
+            for imported in component.imports(bundle.endian)
+        }
+        handling_candidates: list[Resource] = []
+        for candidate_bundle in bundles:
+            for resource in candidate_bundle.resources:
+                if resource.resource_id not in imported_ids or resource.type_id != TYPE_OBJECT:
+                    continue
+                schema = object_schema(resource, type_db, candidate_bundle.endian)
+                if schema is not None and schema.schema_id == SCHEMA_HANDLING:
+                    handling_candidates.append(resource)
+
+        # Some retail variants expose HandlingBehaviour by the VehicleComponent
+        # import table differently. Fall back only to a schema-typed object whose
+        # own GameChangerID or resource key resolves to this vehicle's +23 sibling.
+        if not handling_candidates:
+            expected_handling_key = source_id + 23
+            for candidate_bundle in bundles:
+                for resource in candidate_bundle.resources:
+                    if resource.type_id != TYPE_OBJECT:
+                        continue
+                    schema = object_schema(resource, type_db, candidate_bundle.endian)
+                    if schema is None or schema.schema_id != SCHEMA_HANDLING:
+                        continue
+                    gcid = _get_gcid(resource, type_db, candidate_bundle.endian)
+                    low_id = resource.resource_id & 0xFFFFFFFF
+                    if gcid == expected_handling_key or low_id == expected_handling_key:
+                        handling_candidates.append(resource)
+
+        handling = _unique_resource(handling_candidates, "HandlingBehaviour", variant)
+        roots[variant] = SimpleNamespace(
+            bundle=bundle,
+            variant=variant,
+            vehicle_component=component,
+            physical_definition=physical,
+            handling_resource=handling,
+        )
+
+    return source_id, roots
+
+
+def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | None = None) -> dict[str, Any]:
+    """Read-only Genesys schema walk that returns independent HI/LO write offsets."""
+    bundles = [hi, lo]
+    source_id, identities = resolve_performance_resources(hi, lo, source_vehicle_id)
     type_db = TypeDatabase(bundles)
     report: dict[str, Any] = {
         "profile": "pc-retail-performance-layout-probe-v1",
@@ -456,7 +548,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
     }
 
     for variant, bundle in (("HI", hi), ("LO", lo)):
-        identity = _identify_bundle(bundle, type_db, bundles, source_id, variant)
+        identity = identities[variant]
         node = _locate_handling_nodes(identity.handling_resource, type_db)
         data = node["data"]
         power_schema, power_base = node["power_schema"], node["power_base"]
