@@ -140,3 +140,22 @@ python .\research\check_resource_id_pool.py `
 ```
 
 The command is diagnostic; no allocator or BNDL writer consumes this report yet.
+
+
+## Legacy GCID updates versus ResourceID map — explicit distinction
+
+The current profile has two separate operations:
+- `build_id_map()` remaps a fixed set of root / physical dependency ResourceIDs;
+- the later schema walk calls `update_unique_id_fields()` for every reachable GenesysObject and changes every scalar `CgsCore.UniqueId` value inside `sourceVehicleId..sourceVehicleId+0x100`.
+
+These sets are not equivalent. The second pass is a numeric-window rule and can update a GameChangerID even when its owning full ResourceID is not in the ResourceID map. It also updates semantic UniqueId values that do not equal their owner's ResourceID low32 (the synthetic Engine fixture deliberately exercises that behavior). This is not automatically wrong: the field may be a per-vehicle semantic identifier while the ResourceID remains a stable content key. However, the current report previously did not make this distinction visible.
+
+A new diagnostic `gcid_resource_linkage_audit` is now included in the conversion report. For each changed GameChangerID field it records whether the owning full ResourceID was present in the ResourceID map and whether the old field value matched that ResourceID's low32. It separately lists own-GCID updates where the resource row was not remapped. These are review flags, not automatic conversion failures, and the binary write behavior is unchanged.
+
+Evidence from the archived Supra nested v3 + typed graph reports:
+- `VehicleCameraContainer` is directly imported by `VehicleComponent` at offset `0x0C`, so it is reachable from the roots walked by the current converter.
+- Its resource is `0x010000000001E00F` (low32 = source ID + 213), and its own GameChangerID is 122895 = 122682 + 213.
+- The current ResourceID map builder includes VehicleComponent, RaceCarPhysicalDefinition, HandlingBehaviour, VehicleGraphicsSpec and only the five physical child IDs +4..+8. It does not include this camera container.
+- The current scalar UniqueId pass includes +213 within its +0x100 window. Thus the current code will update this object's own GameChangerID while leaving its ResourceID row unchanged.
+
+This is a confirmed distinction in the source logic and supplied Supra graph, not yet a proven runtime defect. The generic retargeter must decide this relationship by schema path, resource role, global import ownership and runtime semantics; it must not blindly force every own GameChangerID to follow the ResourceID map, nor blindly rewrite every UID by numeric proximity.
