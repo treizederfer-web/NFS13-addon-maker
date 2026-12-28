@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace
+
+from . import __version__
+from .bndl import Bundle, BundleError, bundle_summary
+from .decompiled import inspect_decompiled_vehicle
+from .manifest import build_addon_manifest, write_addon_manifest
+from .retarget import apply_retarget_plan, create_retarget_plan, verify_retargeted_bundle
+from .performance import VehiclePerformanceSpec, inspect_performance_layout, preview_custom_performance
+
+
+def _int(value: str) -> int:
+    try:
+        return int(value, 0)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid integer: {value}") from exc
+
+
+def _print_json(value) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def cmd_inspect_bundle(args: argparse.Namespace) -> int:
+    bundle = Bundle.open(args.bundle, require_pc=not args.allow_ps3)
+    report = bundle_summary(bundle)
+    report["path"] = str(Path(args.bundle))
+    report["file_size"] = Path(args.bundle).stat().st_size
+    if args.resources:
+        report["resources"] = [
+            {
+                "id": f"0x{r.resource_id:016X}",
+                "type": f"0x{r.type_id:03X}",
+                "stream": r.stream,
+                "imports": r.import_count,
+                "chunk_sizes": [len(x) for x in r.chunks],
+            }
+            for r in bundle.resources
+            if args.type_id is None or r.type_id == args.type_id
+        ]
+    _print_json(report)
+    return 0
+
+
+def cmd_inspect_decompiled(args: argparse.Namespace) -> int:
+    _print_json(inspect_decompiled_vehicle(args.folder))
+    return 0
+
+
+def cmd_inspect_performance(args: argparse.Namespace) -> int:
+    hi, lo = _load_bundles(args)
+    report = inspect_performance_layout(hi, lo, source_vehicle_id=args.source_vehicle_id)
+    report["input_paths"] = {"HI": str(Path(args.hi)), "LO": str(Path(args.lo))}
+    _print_json(report)
+    return 0
+
+
+def _load_bundles(args: argparse.Namespace):
+    hi = Bundle.open(args.hi)
+    lo = Bundle.open(args.lo)
+    return hi, lo
+
+
+_PERFORMANCE_ARG_KEYS = (
+    "power_hp", "peak_torque_nm", "peak_torque_rpm", "peak_power_rpm",
+    "redline_rpm", "mass_kg", "top_speed_kmh",
+)
+
+def _performance_spec_from_args(args: argparse.Namespace) -> VehiclePerformanceSpec | None:
+    values = {key: getattr(args, key, None) for key in _PERFORMANCE_ARG_KEYS}
+    supplied = {key: value for key, value in values.items() if value is not None}
+    if not supplied:
+        return None
+    missing = [key for key, value in values.items() if value is None]
+    if missing:
+        raise ValueError("custom performance requires every technical field; missing: " + ", ".join(missing))
+    return VehiclePerformanceSpec.from_mapping(values)
+
+
+def _add_performance_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--power-hp", type=float, default=None, help="engine peak power (single technical specification)")
+    parser.add_argument("--peak-torque-nm", type=float, default=None, help="peak engine torque in Nm")
+    parser.add_argument("--peak-torque-rpm", type=int, default=None, help="RPM at peak torque")
+    parser.add_argument("--peak-power-rpm", type=int, default=None, help="RPM at peak power")
+    parser.add_argument("--redline-rpm", type=int, default=None, help="engine redline RPM")
+    parser.add_argument("--mass-kg", type=float, default=None, help="target curb mass in kg")
+    parser.add_argument("--top-speed-kmh", type=float, default=None, help="target maximum speed in km/h")
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    hi, lo = _load_bundles(args)
+    source_id = None if args.source_vehicle_id is None else args.source_vehicle_id
+    report, id_map, _ = create_retarget_plan(
+        hi,
+        lo,
+        args.vehicle_id,
+        source_vehicle_id=source_id,
+    )
+    report["input_paths"] = {"HI": str(Path(args.hi)), "LO": str(Path(args.lo))}
+    report["retarget_map_count"] = len(id_map)
+    performance_spec = _performance_spec_from_args(args)
+    if performance_spec is not None:
+        report["performance_preview"] = preview_custom_performance(performance_spec)
+        report["performance_physics_write"] = "not applied during dry-run"
+    report["output_mode"] = "dry-run; no files written"
+    _print_json(report)
+    return 0
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    hi_path = Path(args.hi)
+    lo_path = Path(args.lo)
+    if not hi_path.is_file() or not lo_path.is_file():
+        raise BundleError("both --hi and --lo source bundles must exist")
+    hi, lo = _load_bundles(args)
+    source_id = args.source_vehicle_id
+    report, id_map, identities = create_retarget_plan(
+        hi,
+        lo,
+        args.vehicle_id,
+        source_vehicle_id=source_id,
+    )
+    source_id = report["source_vehicle_id"]
+    donor_id = args.donor_vehicle_id if args.donor_vehicle_id is not None else source_id
+    performance_spec = _performance_spec_from_args(args)
+
+    report["input_paths"] = {"HI": str(hi_path), "LO": str(lo_path)}
+    report["retarget_map_count"] = len(id_map)
+    if performance_spec is not None:
+        report["performance_preview"] = preview_custom_performance(performance_spec)
+
+    if args.dry_run:
+        report["addon_json_preview"] = build_addon_manifest(
+            vehicle_id=args.vehicle_id,
+            donor_vehicle_id=donor_id,
+            manufacturer_id=args.manufacturer_id,
+            model=args.model,
+            manufacturer_name=args.manufacturer_name,
+            description=args.description,
+            year=args.year,
+        )
+        report["output_mode"] = "dry-run; no files written"
+        _print_json(report)
+        return 0
+
+    if performance_spec is not None:
+        raise BundleError(
+            "Custom performance values are preview-only in this release. The read-only layout probe must "
+            "first confirm the inline Point2DWithTangents storage in both HI and LO. No files were written. "
+            "Remove the seven performance inputs to generate a standard donor-physics ADDON."
+        )
+
+    output_dir = Path(args.output)
+    if output_dir.exists():
+        raise BundleError(f"output directory already exists; refusing to overwrite: {output_dir}")
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    write_stats = apply_retarget_plan(hi, lo, id_map, identities)
+
+    manifest = build_addon_manifest(
+        vehicle_id=args.vehicle_id,
+        donor_vehicle_id=donor_id,
+        manufacturer_id=args.manufacturer_id,
+        model=args.model,
+        manufacturer_name=args.manufacturer_name,
+        description=args.description,
+        year=args.year,
+    )
+    report["addon_json"] = manifest
+    report["resource_write"] = write_stats
+
+    temp_dir = Path(tempfile.mkdtemp(prefix=output_dir.name + ".tmp_", dir=output_dir.parent))
+    try:
+        hi_out = temp_dir / f"VEH_{args.vehicle_id}_HI.BNDL"
+        lo_out = temp_dir / f"VEH_{args.vehicle_id}_LO.BNDL"
+        hi.save(hi_out, verify=True)
+        lo.save(lo_out, verify=True)
+        addon_path = write_addon_manifest(temp_dir / "addon.json", manifest)
+
+        hi_readback = Bundle.open(hi_out)
+        lo_readback = Bundle.open(lo_out)
+        semantic_validation = {
+            "HI": verify_retargeted_bundle(hi_readback, "HI", report, id_map),
+            "LO": verify_retargeted_bundle(lo_readback, "LO", report, id_map),
+        }
+        if len(hi_readback.resources) != report["bundles"]["HI"]["resource_count"]:
+            raise BundleError("HI resource count changed during conversion")
+        if len(lo_readback.resources) != report["bundles"]["LO"]["resource_count"]:
+            raise BundleError("LO resource count changed during conversion")
+
+        report["output_directory"] = str(output_dir.resolve())
+        report["outputs"] = {
+            "HI": {"path": hi_out.name, "bytes": hi_out.stat().st_size, "sha256": _sha256(hi_out)},
+            "LO": {"path": lo_out.name, "bytes": lo_out.stat().st_size, "sha256": _sha256(lo_out)},
+            "addon_json": {"path": addon_path.name},
+        }
+        report["written"] = True
+        report["validation"] = {
+            "bndl_readback": "PASS",
+            "semantic_retarget": "PASS",
+            "resource_count_preserved": {"HI": True, "LO": True},
+            "details": semantic_validation,
+        }
+        report_path = temp_dir / "conversion-report.json"
+        report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        # Publish only after BNDL read-back and semantic retarget checks pass.
+        os.replace(temp_dir, output_dir)
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+    _print_json(report)
+    return 0
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nfs13-addon-maker",
+        description="Inspect and convert retail PC MW2012 REPLACE vehicle bundles into NFS13Fix ADDON folders.",
+    )
+    parser.add_argument("--version", action="version", version=f"NFS13 Addon Maker {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    inspect = sub.add_parser("inspect-bundle", help="inspect a PC BND2 bundle without changing it")
+    inspect.add_argument("bundle")
+    inspect.add_argument("--allow-ps3", action="store_true", help="inspect PS3 metadata (conversion remains PC-only)")
+    inspect.add_argument("--resources", action="store_true", help="include every resource entry")
+    inspect.add_argument("--type-id", type=_int, help="filter --resources by resource type, e.g. 0x15")
+    inspect.set_defaults(func=cmd_inspect_bundle)
+
+    inventory = sub.add_parser("inspect-decompiled", help="inventory a decompiled VEH_*_HI/LO folder")
+    inventory.add_argument("folder")
+    inventory.set_defaults(func=cmd_inspect_decompiled)
+
+    performance_inspect = sub.add_parser(
+        "inspect-performance",
+        help="read-only probe of engine, torque-curve, gearbox, aero and rigid-body mass layouts",
+    )
+    performance_inspect.add_argument("--hi", required=True, help="source REPLACE VEH_*_HI.BNDL")
+    performance_inspect.add_argument("--lo", required=True, help="source REPLACE VEH_*_LO.BNDL")
+    performance_inspect.add_argument("--source-vehicle-id", type=_int, default=None, help="source ID; auto-detected if omitted")
+    performance_inspect.set_defaults(func=cmd_inspect_performance)
+
+    plan = sub.add_parser("plan", help="dry-run the verified V4 identity retarget profile")
+    plan.add_argument("--hi", required=True)
+    plan.add_argument("--lo", required=True)
+    plan.add_argument("--source-vehicle-id", type=_int, default=None, help="original/replaced vehicle ID; auto-detected if omitted")
+    plan.add_argument("--vehicle-id", type=_int, required=True, help="new ADDON uint32 vehicle ID")
+    _add_performance_arguments(plan)
+    plan.set_defaults(func=cmd_plan)
+
+    convert = sub.add_parser("convert", help="write new HI/LO BNDLs, addon.json and conversion report")
+    convert.add_argument("--hi", required=True, help="source REPLACE VEH_*_HI.BNDL")
+    convert.add_argument("--lo", required=True, help="source REPLACE VEH_*_LO.BNDL")
+    convert.add_argument("--source-vehicle-id", type=_int, default=None, help="original/replaced vehicle ID; auto-detected if omitted")
+    convert.add_argument("--vehicle-id", type=_int, required=True, help="new ADDON vehicle ID")
+    convert.add_argument("--donor-vehicle-id", type=_int, default=None, help="NFS13Fix fallback donor ID; defaults to source ID")
+    convert.add_argument("--manufacturer-id", type=_int, required=True)
+    convert.add_argument("--manufacturer-name", default=None, help="omit for a native manufacturer ID")
+    convert.add_argument("--model", required=True)
+    convert.add_argument("--description", default=None)
+    convert.add_argument("--year", type=int, default=None)
+    _add_performance_arguments(convert)
+    convert.add_argument("--output", required=True, help="new output folder; must not already exist")
+    convert.add_argument("--dry-run", action="store_true", help="analyse only; do not write files")
+    convert.set_defaults(func=cmd_convert)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (BundleError, ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

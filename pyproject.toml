@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nfs13-addon-maker"
+version = "0.2.0a3"
+description = "REPLACE-to-ADDON preparation and BND2 retargeting tools for Need for Speed: Most Wanted (2012)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Private research project; see LICENSE" }
+authors = [{ name = "NFS13Fix project" }]
+dependencies = []
+
+[project.scripts]
+nfs13-addon-maker = "nfs13_addon_maker.cli:main"
+nfs13-addon-maker-gui = "nfs13_addon_maker.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

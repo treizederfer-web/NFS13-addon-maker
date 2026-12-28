@@ -1,0 +1,203 @@
+# NFS13 Addon Maker
+
+**Version 0.2.0a3 — custom-performance preview and read-only physics layout inspection**
+
+A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
+
+This first release is intentionally conservative. It implements the *identity-retargeting profile* that was already used to make the GT-R Egoist donor bundles work as vehicle ID `2000000002`. It does not yet claim to be a universal converter for every vehicle format variation.
+
+## What it does today
+
+- Reads retail PC BND2 v5 vehicle bundles (`HI` + `LO`), including their compressed resource chunks and import tables.
+- Inspects resource counts, type IDs, streams, namespaces, and duplicate IDs.
+- Identifies the `VehicleComponent`, `RaceCarPhysicalDefinition`, `HandlingBehaviour` and `VehicleGraphicsSpec` roots for a source vehicle.
+- Retargets the verified identity resources while preserving each resource's 64-bit namespace prefix.
+- Rewrites matching import-table references in both bundles.
+- Walks the Genesys object graph and updates only schema-declared inline `CgsCore.UniqueId` fields whose values belong to the source vehicle's validated `sourceVehicleId .. sourceVehicleId + 0x100` window.
+- Generates the `addon.json` file used by the NFS13Fix dynamic ADDON registry.
+- Loads native manufacturer names and IDs from the installed PC game (`VEHICLES\VEHICLELIST.BNDL` + `UI\LANGUAGE\0001.BNDL`) instead of requiring a guessed numeric ID.
+- Offers a `Custom` manufacturer choice for brands not present in the base game; its private ID is generated consistently from the normalized brand name.
+- Writes a JSON conversion report with the remap table, GameChangerID updates, resource counts, output sizes and SHA-256 hashes.
+- Reopens each written BNDL and verifies resource rows, decompressed chunks and import tables.
+- Adds a single-source technical specification preview (power, torque, RPM, redline, mass, target speed) with a constrained three-knot Hermite torque-curve calculation.
+- Adds `inspect-performance`, a read-only schema-driven probe for torque-point raw bytes, gearbox final-drive values, aerodynamic speed scalars and rigid-body masses in both HI and LO.
+- The GUI adds **Inspecter le layout physique** and keeps custom performance input restricted to dry-run preview until the inline point layout is validated.
+
+Unknown resources, meshes, Renderables, Model keys, materials and texture keys are preserved. This release does **not** indiscriminately retarget every resource whose ID happens to be near the replaced vehicle ID.
+
+## What it does not do yet
+
+- It does not yet serialize custom physics. A normal conversion preserves the source handling data while changing its vehicle identity.
+- The technical-specification screen currently calculates a **preview only**. It does not write the previewed torque curve, Hermite tangents, mass, gearbox, or aero values into the BNDLs.
+- `inspect-performance` reports the actual donor layout in HI/LO, including alternate raw interpretations for the inline tangent structures. These bytes still require review against the resource format before enabling writes.
+- Custom-performance values are deliberately refused by `convert` for now; use `plan` to preview them. Standard REPLACE → ADDON conversion without a custom-performance sheet remains available.
+- Manual `displayStats` injection has been removed from the manifest builder. Display HP, top speed, 0–100, and NFS13Fix Rollout ratings will only be generated after physics is serialized, reopened, decoded, and calibrated.
+- The single-source pipeline is therefore **not yet complete**. Until its BNDL writer and read-back validation are implemented, an output keeps the REPLACE vehicle's physics.
+- It does not rebuild or convert model geometry, skeletons, materials or textures between different formats.
+- It does not generate UI/LANGUAGE BNDLs. NFS13Fix's in-memory localized-text resolver is intended to provide ADDON labels.
+- It does not rewrite shared/global game resources or external dependencies referenced by the replacement vehicle.
+
+These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
+
+## Custom-performance research preview
+
+The GUI now accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and a target top speed. **Analyser / Dry-run** computes a mathematical curve preview, then leaves every source BNDL untouched. The preview marks the low-RPM torque assumption and does not pretend that the curve is already the game's effective engine map.
+
+To inspect a donor vehicle before any custom-physics write, use the new read-only command:
+
+```powershell
+$hi = "D:\Path\To\Vehicle files\VEH_435169_HI.BNDL"
+$lo = "D:\Path\To\Vehicle files\VEH_435169_LO.BNDL"
+
+.\run.ps1 inspect-performance --hi $hi --lo $lo | Tee-Object -FilePath ".\performance-layout.json"
+```
+
+The JSON includes the raw three-knot (or donor-specific count) point records, the schema offsets for XY / TangentIn / TangentOut, both plausible float-pair positions within the inline tangent blocks, per-record import refs, power-curve metadata, gearbox final drive, aero speed fields, and each rigid-body mass plus the total. It declares `write_performed: false`. Compare HI and LO before treating any offset or interpretation as reusable.
+
+The currently observed GT-R layout has a nested `Point2DWithTangents` record whose two inline `Point2D` children are not safely writable by assuming the child schema's ordinary object offset. The inspector is intended to settle that ambiguity using the exact PC BNDLs supplied by the user. No custom-physics conversion is enabled until that is resolved and validated in-game.
+
+The 0–100 value and seven Rollout ratings are still not predicted. They need a calibrated model against actual NFS13 in-game data; no guessed values are written.
+
+## Requirements
+
+- Windows 10/11
+- Python 3.10 or newer (`py -3 --version`)
+- Two PC vehicle bundles from the same replacement mod:
+  - `VEH_<source>_HI.BNDL`
+  - `VEH_<source>_LO.BNDL`
+
+The first profile accepts compressed retail PC BND2 v5 vehicle bundles. PS3/Xbox bundles and uncompressed retail variants are not accepted by the REPLACE → ADDON profile.
+
+## Install on Windows
+
+Open PowerShell in this folder and run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install.ps1
+```
+
+The installer creates a local `.venv`. The PowerShell launchers add the project `src` folder to `PYTHONPATH`, so no package-install step is needed. No third-party Python runtime libraries are required by the converter itself.
+
+To check the install:
+
+```powershell
+.\run.ps1 --version
+.\run.ps1 --help
+```
+
+A small Windows GUI is also included. Start it with:
+
+```powershell
+.\run-gui.ps1
+```
+
+In the GUI, select the game root folder (the folder containing `VEHICLES` and `UI`) and press **Charger la liste**. Native manufacturer names and IDs are read directly from the installed game. The `Custom` option is for a brand absent from the game; enter its name and the tool assigns a stable private ID.
+
+Leave **Donneur NFS13Fix** empty unless you deliberately want a fallback donor different from the REPLACE source. Empty means the detected source vehicle ID is used automatically.
+
+The GUI no longer asks for display HP / top speed / 0–100 or Rollout ratings. In this build those values are not computed from physics, so separate manual entry could make the front-end disagree with the actual handling data.
+
+The GUI calls the same CLI engine for both dry-run and conversion; it does not contain a separate retargeting implementation.
+
+In the GUI, the optional **Générer directement dans le dossier mods de NFS13Fix** checkbox directs the final output to the selected `mods` directory. The default is `<game root>\mods`; use **Parcourir…** beside the mods path if your NFS13Fix setup uses a different folder. The converter writes the ADDON directly to that final destination (no intermediate copy), creates the `mods` directory if needed, and refuses to overwrite an existing ADDON folder. Keep the output folder name unique for each vehicle.
+
+## Example: inspect a replacement vehicle
+
+```powershell
+$hi = "D:\Path\To\Vehicle files\VEH_435169_HI.BNDL"
+$lo = "D:\Path\To\Vehicle files\VEH_435169_LO.BNDL"
+
+.\run.ps1 inspect-bundle $hi
+.\run.ps1 inspect-bundle $lo
+```
+
+## Example: dry-run a conversion
+
+Choose a new vehicle ID that is not already used by the game or another ADDON. The source ID can usually be detected from the `VehicleComponent` GameChangerID; pass it explicitly if a replacement mod changed that identity.
+
+```powershell
+$hi = "D:\Path\To\Vehicle files\VEH_435169_HI.BNDL"
+$lo = "D:\Path\To\Vehicle files\VEH_435169_LO.BNDL"
+
+.\run.ps1 plan `
+    --hi $hi `
+    --lo $lo `
+    --vehicle-id 2000000100
+```
+
+The command writes nothing. Inspect the JSON report and confirm that the detected source ID, HI/LO resource counts, identity roots and retarget map make sense.
+
+## Example: generate an ADDON folder
+
+For a Nissan ADDON, the native manufacturer ID is `126418`; the GUI resolves this from the installed game rather than asking you to type it:
+
+```powershell
+$hi = "D:\Path\To\Vehicle files\VEH_435169_HI.BNDL"
+$lo = "D:\Path\To\Vehicle files\VEH_435169_LO.BNDL"
+$out = "D:\Path\To\Output\ADDON_SKYLINE_2027"
+
+.\run.ps1 convert `
+    --hi $hi `
+    --lo $lo `
+    --vehicle-id 2000000100 `
+    --manufacturer-id 126418 `
+    --model "Skyline 2027" `
+    --description "Converted replacement vehicle" `
+    --year 2027 `
+    --output $out
+```
+
+For CLI use with a custom manufacturer, provide both a custom `--manufacturer-id` and `--manufacturer-name "My Manufacturer"`. In the GUI, choose `Custom`; the tool generates a stable private ID from the brand name. For a native manufacturer ID, omit `--manufacturer-name`.
+
+You may also provide `--donor-vehicle-id` when the NFS13Fix fallback should refer to a different existing vehicle. It defaults to the detected source/replaced vehicle ID. This is not a performance or physics input.
+
+The converter deliberately does not write manual HP / top-speed / 0–100 / Rollout metadata. The seven technical fields are accepted for preview through `plan`; custom-performance `convert` is blocked until physics serialization is proven. See `research/PERFORMANCE_PIPELINE.md` for the single-source design and current boundary.
+
+The tool refuses to overwrite an existing output folder. On success it creates:
+
+```text
+ADDON_SKYLINE_2027/
+  VEH_2000000100_HI.BNDL
+  VEH_2000000100_LO.BNDL
+  addon.json
+  conversion-report.json
+```
+
+When automatic installation is enabled in the GUI, the complete output folder is already generated inside the selected `mods` directory. Otherwise, copy that complete output folder into the game's `mods` directory manually. Restart the game with an NFS13Fix build supporting the dynamic `addon.json` registry.
+
+## The currently validated identity profile
+
+The profile is based on the earlier V4 GT-R Egoist retarget (`435169` → `2000000002`) and the accompanying dry-run/write reports. The current identity mapping recognises:
+
+- `VehicleComponent` root (schema `0x2AA1`)
+- `RaceCarPhysicalDefinition` root (schema `0x279D`)
+- `HandlingBehaviour` sibling resource (schema `0x2834`; runtime key is the vehicle GameChangerID + 23)
+- `VehicleGraphicsSpec` resource (type `0x106`)
+- Five physical-definition children in the `0x01000000` namespace at source ID +4 through +8
+
+For these resources, the converter preserves the upper 32-bit resource namespace and shifts the validated low-word identity to the new vehicle ID. It rewrites imports that refer to these resources. It then uses GenesysType schemas to update inline `CgsCore.UniqueId` fields in the reachable object graph.
+
+The exact five-child and +23 rules are a *profile*, not universal Chameleon rules. If a replacement vehicle does not match them, the converter stops rather than guessing. The next development step is to expand the profile using additional known-good vehicles from the decompiled library.
+
+## Research references
+
+The BND2 reader was implemented independently from the public format descriptions and the observed PC files. Useful public research references include:
+
+- [BNDLExplorer](https://github.com/FrankHUN88453/BNDLExplorer) — public BND2/Genesys format research and an independent bundle inspector.
+- [fudge-chameleon-tools](https://github.com/fudgepop01/fudge-chameleon-tools) — published Genesys schema extraction reports, including the GT-R Egoist `HandlingBehaviour` graph.
+- [Our decompiled PC GT-R Egoist library](https://github.com/treizederfer-web/useful-decomp-files-mw2012/tree/main/pc/decompiled_gtr_egoist) — HI/LO decompiled `.dat` resources and ID indexes.
+- [Our validated V4 retarget report](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/retarget_v4_write.json) — previous GT-R ID retarget and GameChangerID update evidence.
+
+No third-party source code or game assets are bundled in this repository. Supply your own BNDLs from your own mod/game installation.
+
+## Safety and validation
+
+1. Keep the original REPLACE bundles untouched.
+2. Run `plan` before `convert`.
+3. Use a new vehicle ID.
+4. Review `conversion-report.json` before installing.
+5. Keep backups of any existing ADDON folder.
+6. Validate the generated ADDON in Solo Free Roam before treating it as supported.
+
+A successful BNDL read-back is a file-integrity check, not proof of in-game compatibility. This prototype has not yet been validated against every third-party REPLACE mod.

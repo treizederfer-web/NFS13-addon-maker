@@ -1,0 +1,201 @@
+import json
+import struct
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+
+from nfs13_addon_maker.bndl import Bundle, Resource, PLATFORM_PC
+from nfs13_addon_maker.genesys import TYPE_GENESYS, TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC, UNIQUE_ID_TYPE
+from nfs13_addon_maker.cli import main as cli_main
+from nfs13_addon_maker.retarget import (
+    create_retarget_plan,
+    apply_retarget_plan,
+    verify_retargeted_bundle,
+)
+
+SOURCE_ID = 435169
+TARGET_ID = 2000000100
+NS_OBJECT = 0x0100000000000000
+NS_PHYSICAL = 0x0100000200000000
+NS_GRAPHICS_HI = 0x0101000100000000
+NS_GRAPHICS_LO = 0x0102000100000000
+TYPE_IDS = {
+    0x2AA1: 0x0100000000002AA1,
+    0x279D: 0x010000000000279D,
+    0x2834: 0x0100000000002834,
+    0x27D6: 0x01000000000027D6,
+}
+
+
+def make_schema(schema_id: int, name: str, object_size: int, fields: list[tuple[int, int]]) -> Resource:
+    fields_offset = 0x30
+    name_ptr_ptr = 0x28
+    name_ptr = fields_offset + len(fields) * 0x1C + 4
+    import_offset = (name_ptr + len(name.encode("ascii")) + 1 + 15) & ~15
+    data = bytearray(import_offset + len(fields) * 16)
+    data[0] = 2
+    data[1] = 7
+    struct.pack_into("<H", data, 2, len(fields))
+    struct.pack_into("<I", data, 0x0C, fields_offset)
+    struct.pack_into("<II", data, 0x10, 0x12340000 + schema_id, schema_id)
+    struct.pack_into("<I", data, 0x18, object_size)
+    data[0x1F] = 2
+    struct.pack_into("<I", data, 0x20, name_ptr_ptr)
+    struct.pack_into("<I", data, name_ptr_ptr, name_ptr)
+    data[name_ptr:name_ptr + len(name.encode("ascii"))] = name.encode("ascii")
+    data[name_ptr + len(name.encode("ascii"))] = 0
+
+    for index, (field_offset, field_type_id) in enumerate(fields):
+        entry_offset = fields_offset + index * 0x1C
+        struct.pack_into("<I", data, entry_offset, 0)
+        struct.pack_into("<5I", data, entry_offset + 4, 0x1000 + index, 0, 0x2000 + index, 4, field_offset)
+        struct.pack_into("<HBB", data, entry_offset + 0x18, 1, 4, 0)
+        struct.pack_into("<QII", data, import_offset + index * 16, field_type_id, entry_offset, 0)
+
+    return Resource(
+        resource_id=TYPE_IDS[schema_id], type_id=TYPE_GENESYS, stream=0, flags=0, padding=0,
+        import_offset=import_offset, import_count=len(fields),
+        uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+        chunks=[bytes(data), b"", b"", b""], stored_chunks=[None, None, None, None],
+    )
+
+
+def make_object(resource_id: int, schema_id: int, object_size: int, gcid_offset: int | None,
+                gcid: int, imports: list[tuple[int, int]] = ()) -> Resource:
+    body_size = (object_size + 15) & ~15
+    import_offset = body_size
+    data = bytearray(import_offset + (1 + len(imports)) * 16)
+    struct.pack_into("<III", data, 0, 0, 0, 0xAABBCCDD)
+    if gcid_offset is not None:
+        struct.pack_into("<I", data, gcid_offset, gcid)
+    struct.pack_into("<QII", data, import_offset, TYPE_IDS[schema_id], 0, 0)
+    for index, (offset, imported_id) in enumerate(imports, start=1):
+        struct.pack_into("<QII", data, import_offset + index * 16, imported_id, offset, 0)
+    return Resource(
+        resource_id=resource_id, type_id=TYPE_OBJECT, stream=0, flags=0, padding=0,
+        import_offset=import_offset, import_count=1 + len(imports),
+        uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+        chunks=[bytes(data), b"", b"", b""], stored_chunks=[None, None, None, None],
+    )
+
+
+def make_physical_child(resource_id: int, index: int) -> Resource:
+    return Resource(
+        resource_id=resource_id, type_id=TYPE_OBJECT if index == 0 else TYPE_CONVEX_HULL,
+        stream=0, flags=0, padding=0, import_offset=0, import_count=0,
+        uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+        chunks=[b"child" + bytes([index]), b"", b"", b""],
+        stored_chunks=[None, None, None, None],
+    )
+
+
+def make_variant(variant: str) -> Bundle:
+    handling_id = NS_OBJECT | (SOURCE_ID + 23)
+    child_ids = [NS_OBJECT | (SOURCE_ID + delta) for delta in range(4, 9)]
+    component_id = NS_OBJECT | SOURCE_ID
+    physical_id = NS_PHYSICAL | SOURCE_ID
+    graphics_id = (NS_GRAPHICS_HI if variant == "HI" else NS_GRAPHICS_LO) | SOURCE_ID
+
+    resources = [
+        make_schema(0x2AA1, "Genesys.Gen.VehicleComponent", 0x80, [(0x5C, UNIQUE_ID_TYPE)]),
+        make_schema(0x279D, "Genesys.Gen.RaceCarPhysicalDefinition", 0x50, [(0x0C, UNIQUE_ID_TYPE)]),
+        make_schema(0x2834, "Genesys.Gen.HandlingBehaviour", 0x40, [(0x0C, UNIQUE_ID_TYPE)]),
+        make_schema(0x27D6, "Genesys.Gen.Engine", 0xF0, [(0xEC, UNIQUE_ID_TYPE)]),
+        make_object(component_id, 0x2AA1, 0x80, 0x5C, SOURCE_ID, [(0x44, handling_id)]),
+        make_object(physical_id, 0x279D, 0x50, 0x0C, SOURCE_ID,
+                    [(0x20 + index * 4, child_id) for index, child_id in enumerate(child_ids)]),
+        *[make_physical_child(child_id, index) for index, child_id in enumerate(child_ids)],
+        Resource(
+            resource_id=graphics_id, type_id=TYPE_GRAPHICS_SPEC, stream=0, flags=0, padding=0,
+            import_offset=0, import_count=0,
+            uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+            chunks=[b"graphics-spec", b"", b"", b""], stored_chunks=[None, None, None, None],
+        ),
+    ]
+    if variant == "LO":
+        engine_id = 0x010000000000BEEF
+        resources.extend([
+            make_object(handling_id, 0x2834, 0x40, 0x0C, SOURCE_ID + 23, [(0x28, engine_id)]),
+            make_object(engine_id, 0x27D6, 0xF0, 0xEC, SOURCE_ID + 28),
+        ])
+
+    bundle = Bundle(
+        version=5, platform=PLATFORM_PC, debug_offset=0,
+        entry_offset=0x70, chunk_offsets=[0, 0, 0, 0], flags=1,
+        root_id=0, header_extra=b"\0" * 0x40, resources=resources,
+        chunk_alignments=[16, 0, 0, 0], chunk_gaps=[None, None, None, None],
+    )
+    return Bundle.from_bytes(bundle.to_bytes())
+
+
+class RetargetProfileTests(unittest.TestCase):
+    def test_synthetic_pc_replace_bundle_pair_plan_and_roundtrip(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        report, id_map, identities = create_retarget_plan(hi, lo, TARGET_ID)
+        self.assertEqual(report["source_vehicle_id"], SOURCE_ID)
+        self.assertEqual(report["target_vehicle_id"], TARGET_ID)
+        self.assertEqual(report["bundles"]["HI"]["resource_count"], len(hi.resources))
+        self.assertGreaterEqual(len(id_map), 9)
+        self.assertEqual(len(report["identity_roots"]), 2)
+
+        write_stats = apply_retarget_plan(hi, lo, id_map, identities)
+        self.assertGreater(write_stats["HI"]["resource_entries_rewritten"], 0)
+        self.assertGreater(write_stats["LO"]["resource_entries_rewritten"], 0)
+
+        hi_readback = Bundle.from_bytes(hi.to_bytes())
+        lo_readback = Bundle.from_bytes(lo.to_bytes())
+        hi_check = verify_retargeted_bundle(hi_readback, "HI", report, id_map)
+        lo_check = verify_retargeted_bundle(lo_readback, "LO", report, id_map)
+        self.assertEqual(hi_check["old_import_references_remaining"], 0)
+        self.assertEqual(lo_check["old_import_references_remaining"], 0)
+        self.assertGreater(hi_check["gamechanger_fields_checked"], 0)
+        self.assertGreater(lo_check["gamechanger_fields_checked"], hi_check["gamechanger_fields_checked"])
+
+
+    def test_cli_convert_writes_complete_addon_folder_atomically(self):
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            hi_path = root / "VEH_435169_HI.BNDL"
+            lo_path = root / "VEH_435169_LO.BNDL"
+            output = root / "ADDON_TEST_SKYLINE"
+            hi.save(hi_path)
+            lo.save(lo_path)
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                exit_code = cli_main([
+                    "convert",
+                    "--hi", str(hi_path),
+                    "--lo", str(lo_path),
+                    "--vehicle-id", str(TARGET_ID),
+                    "--manufacturer-id", "126418",
+                    "--model", "Skyline 2027",
+                    "--year", "2027",
+                    "--output", str(output),
+                ])
+            self.assertEqual(exit_code, 0, stdout.getvalue())
+            self.assertTrue((output / f"VEH_{TARGET_ID}_HI.BNDL").is_file())
+            self.assertTrue((output / f"VEH_{TARGET_ID}_LO.BNDL").is_file())
+            self.assertTrue((output / "addon.json").is_file())
+            report = json.loads((output / "conversion-report.json").read_text(encoding="utf-8"))
+            manifest = json.loads((output / "addon.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["written"])
+            self.assertEqual(report["validation"]["semantic_retarget"], "PASS")
+            self.assertEqual(manifest["vehicleId"], TARGET_ID)
+            self.assertNotIn("manufacturerName", manifest)
+            self.assertNotIn("displayStats", manifest)
+
+    def test_rejects_overlapping_identity_windows(self):
+        # The source interval is protected from accidental self-aliasing with the target.
+        hi = make_variant("HI")
+        lo = make_variant("LO")
+        with self.assertRaises(Exception):
+            create_retarget_plan(hi, lo, SOURCE_ID + 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
