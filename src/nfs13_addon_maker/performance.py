@@ -15,7 +15,10 @@ from types import SimpleNamespace
 from typing import Any
 
 from .bndl import Bundle, BundleError, Resource
-from .genesys import TYPE_OBJECT, TypeDatabase, object_schema
+from .genesys import (
+    TYPE_OBJECT, TypeDatabase, object_schema,
+    VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY,
+)
 
 SCHEMA_HANDLING = 0x2834
 SCHEMA_ENGINE = 0x27D6
@@ -313,9 +316,88 @@ def _read_u16(data: bytes, offset: int, label: str, endian: str = "<") -> int:
     return struct.unpack_from(endian + "H", data, offset)[0]
 
 
+def _resolve_torque_curve_bases(
+    data: bytes,
+    parent_base: int,
+    field,
+    count: int,
+    point_schema,
+    endian: str,
+    imports,
+    label: str,
+) -> tuple[int, list[int], list[int]]:
+    """Resolve torque point records from the field's ordered Genesys storage path.
+
+    Supported layouts are:
+      pointer -> array            : inline point records, schema-sized stride
+      pointer -> array -> pointer : array of chunk-local point offsets
+
+    Import-backed point resources are reported unsupported rather than being
+    mistaken for chunk-local offsets; they need a resource-aware writer adapter.
+    """
+    storage_ops = field.storage_ops
+    if storage_ops not in (
+        (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY),
+        (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY, VALUE_TYPE_POINTER),
+    ):
+        raise BundleError(
+            f"{label}: unsupported Genesys storage path {field.storage_path}; "
+            f"raw_flags={field.flags:#04x}, slots={field.value_type_slots}, "
+            f"field_size={field.size:#x}, field_offset={field.offset:#x}"
+        )
+    if field.size != 4 or field.offset < 0 or parent_base + field.offset + 4 > len(data):
+        raise BundleError(
+            f"{label}: array pointer field is outside the schema/data "
+            f"(size={field.size:#x}, offset={field.offset:#x}, parent={parent_base:#x})"
+        )
+    array_pointer = _read_u32(data, parent_base + field.offset, label + " array pointer", endian)
+    if array_pointer <= 0:
+        raise BundleError(f"{label}: null Genesys array pointer")
+    element_is_pointer = storage_ops[-1] == VALUE_TYPE_POINTER
+    element_stride = 4 if element_is_pointer else point_schema.size
+    array_end = array_pointer + count * element_stride
+    if array_end > len(data):
+        raise BundleError(
+            f"{label}: array [{array_pointer:#x}, {array_end:#x}) "
+            f"lies outside Genesys chunk 0 ({len(data):#x})"
+        )
+
+    imports_by_offset = {item.offset: item for item in imports}
+    point_bases: list[int] = []
+    array_entry_offsets: list[int] = []
+    alignment = 1 << point_schema.alignment_log2 if point_schema.alignment_log2 < 16 else 1
+    for index in range(count):
+        entry_offset = array_pointer + index * element_stride
+        array_entry_offsets.append(entry_offset if element_is_pointer else -1)
+        if element_is_pointer:
+            import_ref = imports_by_offset.get(entry_offset)
+            if import_ref is not None:
+                raise BundleError(
+                    f"{label}[{index}]: array element at {entry_offset:#x} is an external "
+                    f"resource import ({import_ref.resource_id:#018x}); resource-backed points "
+                    "need a separate writer adapter"
+                )
+            point_base = _read_u32(data, entry_offset, f"{label}[{index}] point pointer", endian)
+        else:
+            point_base = entry_offset
+        if point_base <= 0 or point_base + point_schema.size > len(data):
+            raise BundleError(
+                f"{label}[{index}]: point record at {point_base:#x} with size "
+                f"{point_schema.size:#x} lies outside Genesys chunk 0"
+            )
+        if alignment > 1 and point_base % alignment:
+            raise BundleError(
+                f"{label}[{index}]: point record {point_base:#x} is not aligned to {alignment}"
+            )
+        if point_base in point_bases:
+            raise BundleError(f"{label}[{index}]: duplicate torque-point record pointer {point_base:#x}")
+        point_bases.append(point_base)
+    return array_pointer, point_bases, array_entry_offsets
+
+
 def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
     position = parent_base + field.offset
-    if field.flags & 0x01:
+    if field.starts_with_pointer:
         pointer = _read_u32(data, position, label + " pointer")
         if pointer == 0:
             raise BundleError(f"{label}: null Genesys pointer")
@@ -325,8 +407,8 @@ def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
 
 def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
     """Resolve the XY pair inside an inline nested Genesys value by schema."""
-    if field.flags != 0:
-        raise BundleError(f"{label}: expected inline storage, found field flags {field.flags:#x}")
+    if not field.is_inline:
+        raise BundleError(f"{label}: expected inline storage, found {field.storage_path} (raw flags {field.flags:#04x})")
     nested_schema = type_db.for_resource(field.type_id) if field.type_id else None
     if nested_schema is None:
         raise BundleError(f"{label}: nested Genesys schema is missing")
@@ -338,7 +420,7 @@ def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
             f"size {nested_schema.size:#x}"
         )
     xy_field = _schema_field(type_db, nested_schema, HASH_POINT_XY, label + ".XY")
-    if xy_field.flags != 0 or xy_field.size != 8:
+    if not xy_field.is_inline or xy_field.size != 8:
         raise BundleError(f"{label}.XY: expected an inline float2 field, got size={xy_field.size:#x}, flags={xy_field.flags:#x}")
     if xy_field.offset < 0 or xy_field.offset + 8 > nested_schema.size:
         raise BundleError(f"{label}.XY: schema field extends beyond its nested value")
@@ -391,11 +473,14 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     bodies_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES, "PhysicalDefinition.RigidBodies")
     count_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES_COUNT, "PhysicalDefinition.RigidBodiesCount")
     main_field = _schema_field(type_db, physical_schema, HASH_MAIN_RIGID_BODY_INDEX, "PhysicalDefinition.MainRigidBodyIndex")
-    if bodies_field.flags & 0x01 == 0 or bodies_field.size != 4 or bodies_field.offset < 0 or bodies_field.offset + 4 > physical_schema.size:
-        raise BundleError("PhysicalDefinition.RigidBodies is not an in-schema 32-bit Genesys pointer")
-    if count_field.flags != 0 or count_field.size != 2 or count_field.offset < 0 or count_field.offset + 2 > physical_schema.size:
+    if bodies_field.storage_ops != (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY) or bodies_field.size != 4 or bodies_field.offset < 0 or bodies_field.offset + 4 > physical_schema.size:
+        raise BundleError(
+            "PhysicalDefinition.RigidBodies requires pointer -> inline array storage; "
+            f"found {bodies_field.storage_path} (flags={bodies_field.flags:#04x})"
+        )
+    if not count_field.is_inline or count_field.size != 2 or count_field.offset < 0 or count_field.offset + 2 > physical_schema.size:
         raise BundleError("PhysicalDefinition.RigidBodiesCount is not an in-schema inline uint16")
-    if main_field.flags != 0 or main_field.size != 4 or main_field.offset < 0 or main_field.offset + 4 > physical_schema.size:
+    if not main_field.is_inline or main_field.size != 4 or main_field.offset < 0 or main_field.offset + 4 > physical_schema.size:
         raise BundleError("PhysicalDefinition.MainRigidBodyIndex is not an in-schema inline int32")
     bodies_pointer = _read_u32(data, physical_base + bodies_field.offset, "RigidBodies pointer", endian)
     count = _read_u16(data, physical_base + count_field.offset, "RigidBodiesCount", endian)
@@ -408,7 +493,7 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     if not 1 <= count <= 64 or not 0 <= main_index < count:
         raise BundleError(f"invalid physical rigid-body array (count={count}, main_index={main_index})")
     mass_field = _schema_field(type_db, body_schema, HASH_RIGID_BODY_MASS, "RigidBody.Mass")
-    if mass_field.flags != 0 or mass_field.size != 4 or mass_field.offset < 0 or mass_field.offset + 4 > body_schema.size:
+    if not mass_field.is_inline or mass_field.size != 4 or mass_field.offset < 0 or mass_field.offset + 4 > body_schema.size:
         raise BundleError("RigidBody.Mass is not an in-schema inline float32 field")
     if bodies_pointer <= 0 or bodies_pointer + count * body_schema.size > len(data):
         raise BundleError("RigidBodies array lies outside Genesys chunk 0")
@@ -557,17 +642,25 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         point_schema = type_db.for_resource(pointer_field.type_id)
         if point_schema is None or point_schema.schema_id != SCHEMA_TORQUE_POINT:
             raise BundleError(f"{variant}: TorqueCurve element schema is not Point2DWithTangents")
-        pointer = _read_u32(data, power_base + pointer_field.offset, "TorqueCurve pointer")
-        if pointer <= 0:
-            raise BundleError(f"{variant}: TorqueCurve pointer is null")
+        if pointer_field.offset < 0 or pointer_field.offset + pointer_field.size > power_schema.size:
+            raise BundleError(
+                f"{variant}: TorqueCurve field extends beyond Power_curve schema "
+                f"(offset={pointer_field.offset:#x}, size={pointer_field.size:#x}, schema={power_schema.size:#x})"
+            )
         count_pos = power_base + count_field.offset
-        if count_pos >= len(data):
-            raise BundleError("TorqueCurveCount outside Genesys chunk")
+        if not count_field.is_inline or count_field.size != 1 or count_field.offset < 0 or count_field.offset + 1 > power_schema.size or count_pos >= len(data):
+            raise BundleError(
+                f"{variant}: TorqueCurveCount is not an in-schema inline uint8 "
+                f"(storage={count_field.storage_path}, flags={count_field.flags:#04x})"
+            )
         count = data[count_pos]
-        if pointer_field.flags & 0x01 == 0 or pointer_field.size != 4 or pointer_field.offset < 0 or pointer_field.offset + 4 > power_schema.size:
-            raise BundleError(f"{variant}: TorqueCurve is not an in-schema 32-bit Genesys pointer")
-        if count_field.flags != 0 or count_field.size != 1 or count_field.offset < 0 or count_field.offset + 1 > power_schema.size:
-            raise BundleError(f"{variant}: TorqueCurveCount is not an in-schema inline uint8")
+        if not 1 <= count <= 32:
+            raise BundleError(f"{variant}: unreasonable TorqueCurveCount {count}")
+        imports = identity.handling_resource.imports(bundle.endian)
+        array_pointer, point_bases, array_entry_offsets = _resolve_torque_curve_bases(
+            data, power_base, pointer_field, count, point_schema, bundle.endian,
+            imports, f"{variant}: TorqueCurve"
+        )
         power_fields = {
             "redline_rpm": HASH_REDLINE_RPM,
             "peak_torque_rpm": HASH_PEAK_TORQUE_RPM,
@@ -584,9 +677,6 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 "value": _read_f32(data, power_base + field.offset, "Power_curve." + key, bundle.endian),
                 "offset": f"0x{power_base + field.offset:X}",
             }
-        if not 1 <= count <= 32:
-            raise BundleError(f"{variant}: unreasonable TorqueCurveCount {count}")
-
         xy_field = _schema_field(type_db, point_schema, HASH_POINT_XY, "Point2DWithTangents.XY")
         tangent_in_field = _schema_field(type_db, point_schema, HASH_POINT_TANGENT_IN, "Point2DWithTangents.TangentIn")
         tangent_out_field = _schema_field(type_db, point_schema, HASH_POINT_TANGENT_OUT, "Point2DWithTangents.TangentOut")
@@ -605,14 +695,12 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             )
         except BundleError as exc:
             tangent_resolution_errors.append(str(exc))
-        if xy_field.flags != 0 or xy_field.size != 8:
+        if not xy_field.is_inline or xy_field.size != 8:
             tangent_resolution_errors.append(
                 f"Point2DWithTangents.XY: expected inline float2, got size={xy_field.size:#x}, flags={xy_field.flags:#x}"
             )
         point_records = []
-        imports = identity.handling_resource.imports(bundle.endian)
-        for index in range(count):
-            base = pointer + index * point_schema.size
+        for index, base in enumerate(point_bases):
             if base < 0 or base + point_schema.size > len(data):
                 raise BundleError(f"{variant}: torque point {index} lies outside chunk 0")
             ti = base + tangent_in_field.offset
@@ -628,6 +716,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             record = {
                 "index": index,
                 "base": f"0x{base:X}",
+                "array_entry_offset": f"0x{array_entry_offsets[index]:X}" if array_entry_offsets[index] >= 0 else None,
                 "stride": point_schema.size,
                 "parent_xy_offset": f"0x{base + xy_field.offset:X}",
                 "parent_xy_float2": (
@@ -764,8 +853,17 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         report["variants"][variant] = {
             "handling_resource_id": f"0x{identity.handling_resource.resource_id:016X}",
             "power_curve_base": f"0x{power_base:X}",
-            "torque_curve_pointer": f"0x{pointer:X}",
+            "torque_curve_pointer": f"0x{array_pointer:X}",
             "torque_curve_count": count,
+            "torque_curve_storage": {
+                "raw_flags": f"0x{pointer_field.flags:02X}",
+                "value_type_slots": list(pointer_field.value_type_slots),
+                "storage_path": pointer_field.storage_path,
+                "element_mode": "pointer_array" if array_entry_offsets and array_entry_offsets[0] >= 0 else "inline_array",
+                "array_entry_offsets": [f"0x{x:X}" for x in array_entry_offsets if x >= 0],
+                "count_property_offset": f"0x{count_field.offset:X}",
+                "count_pointer": f"0x{pointer_field.count_pointer:X}",
+            },
             "power_curve_scalars": power_scalars,
             "torque_point_schema_size": point_schema.size,
             "torque_point_schema_fields": {
