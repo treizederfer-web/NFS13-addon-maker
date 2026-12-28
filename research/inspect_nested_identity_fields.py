@@ -508,17 +508,20 @@ def _compare(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
     hi_ids = {row["resource_id"] for row in hi["objects"]}
     lo_ids = {row["resource_id"] for row in lo["objects"]}
 
-    def field_map(report: dict[str, Any]) -> dict[tuple, int]:
+    def field_map(report: dict[str, Any]) -> dict[tuple, dict[str, Any]]:
         result = {}
         for item in report["unique_id_fields"]:
             key = (
                 item["resource_id"],
                 item["stream"],
                 tuple(item["schema_path"]),
-                item["absolute_chunk_offset"],
+                item["field_index"],
                 item["field_hash"],
             )
-            result[key] = item["value"]
+            result[key] = {
+                "value": item["value"],
+                "absolute_chunk_offset": item["absolute_chunk_offset"],
+            }
         return result
 
     hi_fields = field_map(hi)
@@ -527,14 +530,17 @@ def _compare(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
     differences = [
         {
             "resource_id": key[0],
-            "schema_path": list(key[1]),
-            "absolute_chunk_offset": key[2],
-            "field_hash": key[3],
-            "hi_value": hi_fields.get(key),
-            "lo_value": lo_fields.get(key),
+            "stream": key[1],
+            "schema_path": list(key[2]),
+            "field_index": key[3],
+            "field_hash": key[4],
+            "hi_value": hi_fields.get(key, {}).get("value"),
+            "lo_value": lo_fields.get(key, {}).get("value"),
+            "hi_offset": hi_fields.get(key, {}).get("absolute_chunk_offset"),
+            "lo_offset": lo_fields.get(key, {}).get("absolute_chunk_offset"),
         }
         for key in sorted(keys)
-        if hi_fields.get(key) != lo_fields.get(key)
+        if hi_fields.get(key, {}).get("value") != lo_fields.get(key, {}).get("value")
     ]
     return {
         "same_object_resource_id_set": hi_ids == lo_ids,
