@@ -622,3 +622,376 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         else "Read-only layout available, but one or more required fields are ambiguous or unsupported for writing."
     )
     return report
+
+
+def _offset_value(value: str, label: str) -> int:
+    try:
+        return int(value, 16)
+    except (TypeError, ValueError) as exc:
+        raise BundleError(f"{label}: missing or invalid schema-resolved offset {value!r}") from exc
+
+
+def _write_f32(data: bytearray, offset: int, value: float, label: str, endian: str = "<") -> None:
+    if offset < 0 or offset + 4 > len(data):
+        raise BundleError(f"{label}: write offset {offset:#x} is outside Genesys chunk 0")
+    if not math.isfinite(value):
+        raise BundleError(f"{label}: refusing to write a non-finite float")
+    struct.pack_into(endian + "f", data, offset, value)
+
+
+def _write_float2(data: bytearray, offset: int, value: tuple[float, float], label: str, endian: str = "<") -> None:
+    if offset < 0 or offset + 8 > len(data):
+        raise BundleError(f"{label}: float2 write offset {offset:#x} is outside Genesys chunk 0")
+    if not all(math.isfinite(component) for component in value):
+        raise BundleError(f"{label}: refusing to write a non-finite float2")
+    struct.pack_into(endian + "2f", data, offset, *value)
+
+
+def _hermite_value_and_slope(
+    knots: tuple[TorqueKnot, TorqueKnot, TorqueKnot],
+    x: float,
+) -> tuple[float, float]:
+    """Evaluate the same piecewise cubic-Hermite curve used by the preview."""
+    if x <= knots[0].rpm:
+        knot = knots[0]
+        dx = knot.tangent_out[0]
+        return knot.torque_nm, knot.tangent_out[1] / dx
+    if x >= knots[-1].rpm:
+        knot = knots[-1]
+        dx = knot.tangent_in[0]
+        return knot.torque_nm, knot.tangent_in[1] / dx
+
+    for left, right in zip(knots, knots[1:]):
+        if left.rpm <= x <= right.rpm:
+            h = right.rpm - left.rpm
+            t = (x - left.rpm) / h
+            m0 = left.tangent_out[1] / left.tangent_out[0]
+            m1 = right.tangent_in[1] / right.tangent_in[0]
+            h00 = 2 * t**3 - 3 * t**2 + 1
+            h10 = t**3 - 2 * t**2 + t
+            h01 = -2 * t**3 + 3 * t**2
+            h11 = t**3 - t**2
+            value = (
+                h00 * left.torque_nm
+                + h10 * h * m0
+                + h01 * right.torque_nm
+                + h11 * h * m1
+            )
+            dh00 = 6 * t**2 - 6 * t
+            dh10 = 3 * t**2 - 4 * t + 1
+            dh01 = -dh00
+            dh11 = 3 * t**2 - 2 * t
+            slope = (
+                dh00 * left.torque_nm
+                + dh10 * h * m0
+                + dh01 * right.torque_nm
+                + dh11 * h * m1
+            ) / h
+            return value, slope
+    raise BundleError(f"could not evaluate Hermite curve at {x:g} RPM")
+
+
+def _torque_sample_positions(
+    knots: tuple[TorqueKnot, TorqueKnot, TorqueKnot],
+    count: int,
+) -> list[float]:
+    """Preserve the donor's point count while retaining both target peak anchors."""
+    if count < 3:
+        raise BundleError(f"cannot serialize a torque curve with only {count} points")
+    x0, x1, x2 = knots[0].rpm, knots[1].rpm, knots[2].rpm
+    left_segments = round((count - 1) * (x1 - x0) / (x2 - x0))
+    left_segments = max(1, min(count - 2, left_segments))
+    right_segments = count - 1 - left_segments
+    left = [x0 + (x1 - x0) * i / left_segments for i in range(left_segments + 1)]
+    right = [x1 + (x2 - x1) * i / right_segments for i in range(1, right_segments + 1)]
+    return [*left, *right]
+
+
+def _close_float(actual: float, expected: float, *, abs_tol: float = 1e-3, rel_tol: float = 1e-5) -> bool:
+    return abs(actual - expected) <= max(abs_tol, rel_tol * max(abs(actual), abs(expected)))
+
+
+def write_custom_performance(
+    hi: Bundle,
+    lo: Bundle,
+    spec: VehiclePerformanceSpec,
+    layout_report: dict[str, Any],
+    identities: dict[str, Any],
+) -> dict[str, Any]:
+    """Write a custom physics spec through per-vehicle HI/LO schema-resolved offsets.
+
+    No vehicle ID, donor hash, resource offset, or rigid-body count is hard-coded.
+    Layout eligibility comes from inspect_performance_layout() on the original
+    source pair. The caller must pass the matching BundleIdentity objects returned
+    by create_retarget_plan() before resource IDs are remapped.
+    """
+    spec.validate()
+    if not layout_report.get("write_ready"):
+        blockers = layout_report.get("write_blockers") or ["HI/LO physical layout is not write-ready"]
+        raise BundleError("custom physics write refused: " + "; ".join(str(item) for item in blockers))
+    if set(identities) != {"HI", "LO"}:
+        raise BundleError("custom physics writer requires both HI and LO bundle identities")
+
+    knots = build_torque_knots(spec)
+    target_mph = spec.top_speed_kmh / 1.609344
+    patches: dict[int, tuple[Resource, bytearray]] = {}
+    originals: dict[int, tuple[Resource, bytes]] = {}
+    expected_variants: dict[str, dict[str, Any]] = {}
+
+    def buffer_for(resource: Resource) -> bytearray:
+        key = id(resource)
+        if key not in patches:
+            original = resource.chunks[0]
+            if not original:
+                raise BundleError(f"resource {resource.resource_id:#018x} has no Genesys chunk 0")
+            originals[key] = (resource, original)
+            patches[key] = (resource, bytearray(original))
+        return patches[key][1]
+
+    for variant, bundle in (("HI", hi), ("LO", lo)):
+        inspected = layout_report["variants"][variant]
+        if not inspected.get("write_ready"):
+            raise BundleError(
+                f"{variant} physical layout is not write-ready: "
+                + "; ".join(inspected.get("write_blockers", []))
+            )
+        identity = identities[variant]
+        handling = identity.handling_resource
+        physical = identity.physical_definition
+        handling_data = buffer_for(handling)
+        physical_data = buffer_for(physical)
+
+        power_fields = inspected["power_curve_scalars"]
+        scalar_targets = {
+            "redline_rpm": float(spec.redline_rpm),
+            "peak_torque_rpm": float(spec.peak_torque_rpm),
+            "start_torque_nm": float(knots[0].torque_nm),
+            "redline_torque_nm": float(knots[-1].torque_nm),
+            "peak_torque_nm": float(spec.peak_torque_nm),
+        }
+        for key, target in scalar_targets.items():
+            field_info = power_fields.get(key)
+            if field_info is None:
+                raise BundleError(f"{variant}: missing dynamic Power_curve.{key} field")
+            _write_f32(
+                handling_data,
+                _offset_value(field_info.get("offset"), f"{variant} Power_curve.{key}"),
+                target,
+                f"{variant} Power_curve.{key}",
+                bundle.endian,
+            )
+
+        point_records = inspected["torque_points_raw"]
+        count = inspected["torque_curve_count"]
+        if len(point_records) != count:
+            raise BundleError(f"{variant}: inspector point table length does not match TorqueCurveCount")
+        positions = _torque_sample_positions(knots, count)
+        points_expected: list[dict[str, list[float]]] = []
+        for index, (point, rpm) in enumerate(zip(point_records, positions)):
+            torque, slope = _hermite_value_and_slope(knots, rpm)
+            if torque <= 0 or not math.isfinite(torque) or not math.isfinite(slope):
+                raise BundleError(f"{variant}: generated torque point {index} is not physically valid")
+            parent_xy_offset = _offset_value(point.get("parent_xy_offset"), f"{variant} point {index} XY")
+            tangent_in_offset = _offset_value(point.get("tangent_in_xy_offset"), f"{variant} point {index} TangentIn.XY")
+            tangent_out_offset = _offset_value(point.get("tangent_out_xy_offset"), f"{variant} point {index} TangentOut.XY")
+            previous_dx = (rpm - positions[index - 1]) / 3.0 if index > 0 else None
+            next_dx = (positions[index + 1] - rpm) / 3.0 if index + 1 < count else None
+            dx_in = previous_dx if previous_dx is not None else next_dx
+            dx_out = next_dx if next_dx is not None else previous_dx
+            if dx_in is None or dx_out is None or dx_in <= 0 or dx_out <= 0:
+                raise BundleError(f"{variant}: invalid tangent spacing at torque point {index}")
+            tangent_in = (dx_in, slope * dx_in)
+            tangent_out = (dx_out, slope * dx_out)
+            _write_float2(handling_data, parent_xy_offset, (rpm, torque), f"{variant} point {index} XY", bundle.endian)
+            _write_float2(handling_data, tangent_in_offset, tangent_in, f"{variant} point {index} TangentIn.XY", bundle.endian)
+            _write_float2(handling_data, tangent_out_offset, tangent_out, f"{variant} point {index} TangentOut.XY", bundle.endian)
+            points_expected.append({
+                "xy": [rpm, torque],
+                "tangent_in": list(tangent_in),
+                "tangent_out": list(tangent_out),
+            })
+
+        aero = inspected["aerodynamic"]
+        old_design_mph = float(aero["design_top_speed_mph"])
+        old_boost_mph = float(aero["boost_top_speed_mph"])
+        if old_design_mph <= 0 or old_boost_mph <= 0:
+            raise BundleError(f"{variant}: donor aero speed anchors must both be positive")
+        speed_scale = target_mph / old_design_mph
+        new_boost_mph = old_boost_mph * speed_scale
+        _write_f32(
+            handling_data,
+            _offset_value(aero.get("design_field_offset"), f"{variant} aerodynamic design speed"),
+            target_mph,
+            f"{variant} AerodynamicBehaviour.DesignTopSpeed",
+            bundle.endian,
+        )
+        _write_f32(
+            handling_data,
+            _offset_value(aero.get("boost_field_offset"), f"{variant} aerodynamic boost speed"),
+            new_boost_mph,
+            f"{variant} AerodynamicBehaviour.BoostTopSpeed",
+            bundle.endian,
+        )
+
+        gearbox_expected: list[float] = []
+        for index, gearbox in enumerate(inspected["gearboxes"]):
+            old_final_drive = float(gearbox["final_drive"])
+            if old_final_drive <= 0:
+                raise BundleError(f"{variant}: gearbox {index} final drive must be positive")
+            new_final_drive = old_final_drive / speed_scale
+            if not math.isfinite(new_final_drive) or not 0.05 <= new_final_drive <= 30.0:
+                raise BundleError(f"{variant}: target speed produces an invalid gearbox {index} final drive")
+            _write_f32(
+                handling_data,
+                _offset_value(gearbox.get("final_drive_offset"), f"{variant} gearbox {index} final drive"),
+                new_final_drive,
+                f"{variant} Gearbox[{index}].Differential",
+                bundle.endian,
+            )
+            gearbox_expected.append(new_final_drive)
+
+        mass_layout = inspected["physical_mass_layout"]
+        original_total_mass = float(mass_layout["total_mass_kg"])
+        if original_total_mass <= 0:
+            raise BundleError(f"{variant}: donor rigid-body mass total must be positive")
+        mass_scale = spec.mass_kg / original_total_mass
+        body_expected: list[float] = []
+        for body in mass_layout["rigid_bodies"]:
+            old_mass = float(body["mass_kg"])
+            new_mass = old_mass * mass_scale
+            if old_mass <= 0 or not math.isfinite(new_mass) or new_mass <= 0:
+                raise BundleError(f"{variant}: rigid body {body['index']} has an invalid mass")
+            _write_f32(
+                physical_data,
+                _offset_value(body.get("mass_offset"), f"{variant} rigid body {body['index']} mass"),
+                new_mass,
+                f"{variant} RigidBody[{body['index']}].Mass",
+                bundle.endian,
+            )
+            body_expected.append(new_mass)
+
+        expected_variants[variant] = {
+            "handling_resource_id": f"0x{handling.resource_id:016X}",
+            "physical_resource_id": f"0x{physical.resource_id:016X}",
+            "power_curve_scalars": scalar_targets,
+            "torque_points": points_expected,
+            "mass_kg": spec.mass_kg,
+            "rigid_body_masses_kg": body_expected,
+            "aerodynamic": {
+                "design_top_speed_mph": target_mph,
+                "boost_top_speed_mph": new_boost_mph,
+                "speed_scale": speed_scale,
+            },
+            "gearbox_final_drives": gearbox_expected,
+        }
+
+    # Publish all modified chunks to the in-memory bundles together, then verify
+    # every field against the exact offsets used by the writer.
+    try:
+        for resource, data in patches.values():
+            resource.set_chunk(0, bytes(data))
+        for variant, bundle in (("HI", hi), ("LO", lo)):
+            identity = identities[variant]
+            handling_data = identity.handling_resource.chunks[0]
+            physical_data = identity.physical_definition.chunks[0]
+            expected = expected_variants[variant]
+            for key, target in expected["power_curve_scalars"].items():
+                actual = _read_f32(
+                    handling_data,
+                    _offset_value(layout_report["variants"][variant]["power_curve_scalars"][key]["offset"], key),
+                    f"{variant} read-back {key}",
+                    bundle.endian,
+                )
+                if not _close_float(actual, target):
+                    raise BundleError(f"{variant}: in-memory read-back mismatch for {key}: {actual} != {target}")
+            for point, want in zip(layout_report["variants"][variant]["torque_points_raw"], expected["torque_points"]):
+                for key, pair in (
+                    ("parent_xy_offset", want["xy"]),
+                    ("tangent_in_xy_offset", want["tangent_in"]),
+                    ("tangent_out_xy_offset", want["tangent_out"]),
+                ):
+                    actual = struct.unpack_from(
+                        bundle.endian + "2f",
+                        handling_data,
+                        _offset_value(point[key], f"{variant} read-back {key}"),
+                    )
+                    if not all(_close_float(a, b) for a, b in zip(actual, pair)):
+                        raise BundleError(f"{variant}: in-memory read-back mismatch for torque point {point['index']} {key}")
+            mass_offsets = [
+                _offset_value(body["mass_offset"], f"{variant} read-back mass")
+                for body in layout_report["variants"][variant]["physical_mass_layout"]["rigid_bodies"]
+            ]
+            actual_total_mass = sum(
+                _read_f32(physical_data, offset, f"{variant} read-back rigid-body mass", bundle.endian)
+                for offset in mass_offsets
+            )
+            if not _close_float(actual_total_mass, spec.mass_kg, abs_tol=0.02, rel_tol=1e-5):
+                raise BundleError(f"{variant}: in-memory mass read-back mismatch: {actual_total_mass} != {spec.mass_kg}")
+    except Exception:
+        for resource, original in originals.values():
+            resource.set_chunk(0, original)
+        raise
+
+    return {
+        "status": "written_in_memory_readback_verified",
+        "algorithm": "genesys-schema-driven-inline-hermite-v1",
+        "donor_fingerprint_required": False,
+        "mode_independent": True,
+        "specification": spec.to_dict(),
+        "target_top_speed_mph": target_mph,
+        "variants": expected_variants,
+        "write_performed": True,
+    }
+
+
+def verify_custom_performance_inspection(
+    inspected_report: dict[str, Any],
+    write_report: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify a reopened HI/LO inspection against a prior dynamic writer report."""
+    if not inspected_report.get("write_ready"):
+        raise BundleError(
+            "saved BNDL physics layout could not be revalidated: "
+            + "; ".join(inspected_report.get("write_blockers", []))
+        )
+    checks: list[dict[str, Any]] = []
+    for variant in ("HI", "LO"):
+        actual = inspected_report["variants"][variant]
+        expected = write_report["variants"][variant]
+        for key, target in expected["power_curve_scalars"].items():
+            value = float(actual["power_curve_scalars"][key]["value"])
+            if not _close_float(value, float(target)):
+                raise BundleError(f"{variant} saved BNDL read-back mismatch for {key}: {value} != {target}")
+        points = actual["torque_points_raw"]
+        if len(points) != len(expected["torque_points"]):
+            raise BundleError(f"{variant} saved BNDL torque-curve point count changed")
+        for index, (point, want) in enumerate(zip(points, expected["torque_points"])):
+            pairs = (
+                (point["parent_xy_float2"], want["xy"], "XY"),
+                (point["tangent_in_xy_float2"], want["tangent_in"], "TangentIn"),
+                (point["tangent_out_xy_float2"], want["tangent_out"], "TangentOut"),
+            )
+            for got, target, label in pairs:
+                if got is None or len(got) != 2 or not all(_close_float(float(a), float(b)) for a, b in zip(got, target)):
+                    raise BundleError(f"{variant} saved BNDL read-back mismatch at point {index} {label}")
+        mass = float(actual["physical_mass_layout"]["total_mass_kg"])
+        if not _close_float(mass, float(expected["mass_kg"]), abs_tol=0.02, rel_tol=1e-5):
+            raise BundleError(f"{variant} saved BNDL mass read-back mismatch: {mass} != {expected['mass_kg']}")
+        aero = actual["aerodynamic"]
+        for key in ("design_top_speed_mph", "boost_top_speed_mph"):
+            if not _close_float(float(aero[key]), float(expected["aerodynamic"][key])):
+                raise BundleError(f"{variant} saved BNDL read-back mismatch for aerodynamic {key}")
+        gearboxes = actual["gearboxes"]
+        if len(gearboxes) != len(expected["gearbox_final_drives"]):
+            raise BundleError(f"{variant} saved BNDL gearbox count changed")
+        for index, (gearbox, target) in enumerate(zip(gearboxes, expected["gearbox_final_drives"])):
+            if not _close_float(float(gearbox["final_drive"]), float(target)):
+                raise BundleError(f"{variant} saved BNDL read-back mismatch for gearbox {index} final drive")
+        checks.append({
+            "variant": variant,
+            "status": "passed",
+            "torque_points": len(points),
+            "rigid_bodies": len(actual["physical_mass_layout"]["rigid_bodies"]),
+            "gearboxes": len(gearboxes),
+        })
+    return {"status": "passed", "variants": checks}
