@@ -16,7 +16,7 @@ def make_bndl(resources):
     struct.pack_into("<IQ", header, 0x24, 0, 0)
     table = bytearray(len(resources) * 0x48)
     for index, (rid, type_id, stream) in enumerate(resources):
-        off = entry_offset + index * 0x48
+        off = index * 0x48
         struct.pack_into("<Q", table, off, rid)
         struct.pack_into("<I", table, off + 0x3C, type_id)
         struct.pack_into("<B", table, off + 0x43, stream)
