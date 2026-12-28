@@ -236,6 +236,69 @@ def build_id_map(identities: list[BundleIdentity], source_vehicle_id: int, targe
     return mapping
 
 
+def _audit_gcid_resource_linkage(
+    gcid_reports: dict[str, list[dict]],
+    id_map: dict[int, int],
+) -> dict:
+    """Expose GCID updates whose owning ResourceID is not in the remap table.
+
+    A GameChangerID can have semantics independent from the resource-table key,
+    so these cases are diagnostic rather than automatic errors. They must be
+    reviewed explicitly before a generic identity rewrite is authorized.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    own_updates_without_resource_retarget: list[dict] = []
+
+    for variant, updates in gcid_reports.items():
+        variant_counts = {
+            "gcid_fields_updated": len(updates),
+            "updates_on_resource_ids_in_retarget_map": 0,
+            "updates_on_resource_ids_outside_retarget_map": 0,
+            "own_gcid_updates_without_resource_id_retarget": 0,
+            "non_own_gcid_updates_without_resource_id_retarget": 0,
+        }
+        for update in updates:
+            resource_id = int(update["resource_id"], 16)
+            old_value = int(update["old_value"])
+            resource_id_mapped = resource_id in id_map
+            old_value_matches_low32 = old_value == (resource_id & 0xFFFFFFFF)
+            update["resource_id_in_retarget_map"] = resource_id_mapped
+            update["old_value_matches_resource_low32"] = old_value_matches_low32
+
+            if resource_id_mapped:
+                variant_counts["updates_on_resource_ids_in_retarget_map"] += 1
+            else:
+                variant_counts["updates_on_resource_ids_outside_retarget_map"] += 1
+                if old_value_matches_low32:
+                    variant_counts["own_gcid_updates_without_resource_id_retarget"] += 1
+                    own_updates_without_resource_retarget.append({
+                        "variant": variant,
+                        "resource_id": update["resource_id"],
+                        "schema": update["schema"],
+                        "schema_id": update["schema_id"],
+                        "field_offset": update["field_offset"],
+                        "old_value": old_value,
+                        "new_value": int(update["new_value"]),
+                        "vehicle_delta": int(update["vehicle_delta"]),
+                    })
+                else:
+                    variant_counts["non_own_gcid_updates_without_resource_id_retarget"] += 1
+        counts[variant] = variant_counts
+
+    return {
+        "counts_by_variant": counts,
+        "own_gcid_updates_without_resource_id_retarget": own_updates_without_resource_retarget,
+        "review_required_before_generic_retarget": bool(own_updates_without_resource_retarget),
+        "interpretation_warning": (
+            "A GameChangerID may be a semantic vehicle identity while the full ResourceID "
+            "remains a stable content key. These records are not automatically errors and "
+            "the current V4 profile deliberately does not change write behavior. A generic "
+            "retargeter must classify each field/resource relationship explicitly rather "
+            "than assuming every UniqueId must follow the ResourceID map."
+        ),
+    }
+
+
 def create_retarget_plan(
     hi: Bundle,
     lo: Bundle,
@@ -303,6 +366,8 @@ def create_retarget_plan(
             endian=owner_bundle.endian,
         ))
 
+    gcid_resource_linkage_audit = _audit_gcid_resource_linkage(gcid_reports, id_map)
+
     id_report: list[dict] = []
     for old, new in sorted(id_map.items()):
         # Find type evidence in either bundle. A resource can be duplicated across streams.
@@ -340,6 +405,7 @@ def create_retarget_plan(
         "resource_id_count": len(id_map),
         "gamechanger_fields": gcid_reports,
         "gamechanger_summary": graph_counts,
+        "gcid_resource_linkage_audit": gcid_resource_linkage_audit,
         "identity_roots": {
             variant: {
                 "vehicle_component": f"0x{identity.vehicle_component.resource_id:016X}",
