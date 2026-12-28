@@ -55,10 +55,12 @@ def _bundle_category(path: str, source_names: set[str]) -> str:
     parts = [part.casefold() for part in normalized.split("/") if part]
     basename = parts[-1] if parts else ""
 
-    if basename in source_names:
-        return "source_pair"
+    # A same-named BNDL staged under mods is still a mod owner, not the
+    # original source-pair file.
     if "mods" in parts:
         return "mods"
+    if basename in source_names:
+        return "source_pair"
     if re.fullmatch(r"veh_\d+_(?:hi|lo)\.bndl", basename):
         return "other_vehicle"
     return "other_game_bndl"
