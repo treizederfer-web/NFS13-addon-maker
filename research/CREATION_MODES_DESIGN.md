@@ -7,31 +7,33 @@
 
 ## Objective
 
-Expose two explicit creation modes in the GUI while keeping one shared conversion engine:
+Build a genuinely general ADDON production pipeline with two different source strategies and one shared BND2/Genesys construction engine:
 
-1. **REPLACE → ADDON** — use a third-party mod's existing PC retail HI/LO BNDL pair as the source.
-2. **FROM SCRATCH (native donor base)** — select an intact native vehicle from the installed game, clone its HI/LO vehicle bundles into a new ADDON identity, and use that native vehicle as the donor/fallback reference.
+1. **REPLACE → ADDON** — ingest a third-party vehicle's own HI/LO BNDLs, discover its complete vehicle-owned resource/dependency graph, and transform that graph into an independent ADDON identity. The source vehicle is the content being ported, not a donor used to patch another vehicle.
+2. **FROM SCRATCH — sans véhicule de référence** — construct a new vehicle-owned BND2/Genesys resource graph from documented schemas, technical specifications and supplied vehicle assets. No existing game car or third-party car is required as a donor, identity source, physics source or asset source.
 
-"From scratch" means that the ADDON is newly created from a selected native donor, not that the physical resource graph is fabricated from zero. The first generated package will initially retain the donor's 3D model/material/texture assets unless a later asset-conversion pipeline replaces them.
+"FROM SCRATCH" must mean what it says: no vehicle donor and no mandatory fallback vehicle used to supply missing resources. Reuse of documented shared/global game resources is allowed where the engine contract requires it, but it must not make any particular vehicle a hidden prerequisite. Vehicle geometry, materials, textures, collision, physics and identity must be created or imported into the new graph through explicit resource builders and validated references.
 
 ## Non-negotiable invariants
 
-- Both modes use the same validated BND2 reader, Genesys identity discovery, ID retargeting, atomic output, report and read-back verification.
-- Input BNDLs are always read-only. In FROM SCRATCH, native game BNDLs are never edited in place; only new output copies are written under the selected output/Mods folder.
-- Never infer a vehicle resource ID from a filename alone when the BNDL itself can verify the VehicleComponent GameChangerID.
-- Never retarget every nearby resource ID by numeric range alone. Preserve the existing schema/reachability rules and expand only with explicit evidence.
-- A donor is eligible for custom physics only after both HI and LO pass the identity-retarget checks and the dynamic inspector resolves every required physical field without ambiguity. Physics eligibility is schema/layout-driven, not donor-fingerprint-driven.
-- A successful file read-back is not equivalent to an in-game validation. Reports must keep these proof levels separate.
-- The current NFS13Fix runtime manifest contract remains unchanged unless runtime support for new fields is implemented and tested. Store creation mode, donor source paths, asset-workspace details and physics profile evidence in `conversion-report.json`, not speculative `addon.json` fields.
+- REPLACE must transform the selected vehicle's own complete resource graph. It must not depend on the GT-R V4 identity profile, fixed child IDs, fixed GameChangerID deltas, filename-derived identity, a donor car, or an offsets-per-car registry.
+- FROM SCRATCH must build the vehicle-owned resource graph without cloning any vehicle BNDL. Schema definitions, tested generic structure builders and shared/global game resources are allowed; another vehicle's identity, physics, geometry, textures or collision are not.
+- Decode Genesys field storage as a structured descriptor (value / pointer / array / offset and their ordered indirection levels). A pointer-to-array-of-pointers must not be treated as a contiguous array of inline structs. Unknown layouts remain read-only until their true representation is understood.
+- Discover identity and dependency closure through actual object schemas, import tables, resource ownership and typed references. Do not rewrite all nearby numeric IDs or assume universal sourceID+N ranges without evidence.
+- All source BNDLs are immutable. REPLACE inputs are read-only; FROM SCRATCH has no vehicle source pair to mutate.
+- Shared/global resources must be distinguished from vehicle-owned resources. Preserve valid external shared references, and only embed/retarget dependencies when the schema and runtime ownership rules prove that is required.
+- The same semantic physics model and verification layer should serve both modes, but its storage adapters must handle each documented Genesys representation instead of assuming one pointer/array layout.
+- A successful binary read-back is not equivalent to runtime loading or an in-game test. Reports must keep schema, serialization, resource-graph, runtime and gameplay proof levels separate.
+- The current NFS13Fix manifest contract remains unchanged until optional donor/fallback semantics are explicitly audited and tested. A runtime safety fallback, if retained, is not a source of vehicle assets or physics and must not be required for standalone BNDL construction.
 
 ## User experience
 
 Place a prominent mode selector at the top of the main window (two tabs or a two-option selector):
 
-- `REPLACE → ADDON`
-- `FROM SCRATCH — Base donneur natif`
+- REPLACE → ADDON
+- FROM SCRATCH — Sans véhicule de référence
 
-The common lower sections remain shared: ADDON identity, technical specification, drivetrain/gear preview, output destination, overwrite option, dry-run, physical inspection and conversion. Only the source-selection panel changes with the selected mode. This avoids maintaining two independent GUIs.
+The common lower sections remain shared: ADDON identity, technical specification, drivetrain/gear preview, asset inputs, output destination, overwrite option, dry-run, graph inspection and conversion. The source panel changes by mode: a BNDL pair for REPLACE; technical data and source assets/build options for FROM SCRATCH. This avoids maintaining two independent GUIs.
 
 ### Mode A — REPLACE → ADDON
 
@@ -51,59 +53,67 @@ Workflow:
 
 This mode must not lose the ability to convert a valid mod that has no custom performance sheet.
 
-### Mode B — FROM SCRATCH (native donor)
+### Mode B — FROM SCRATCH (sans véhicule de référence)
 
 Source panel:
-- installed MW2012 game root
-- native donor vehicle selector populated from matching `VEH_*_HI.BNDL` / `VEH_*_LO.BNDL` pairs under `VEHICLES`
-- show source vehicle ID and file pair; enrich labels with manufacturer/model/category only after their VehicleList fields are decoded and verified
-- display donor support status, e.g. `Identity profile: supported` and `Physics layout: ready for dynamic writer` or `Physics layout: inspect-only` with the exact HI/LO blockers
+- no vehicle HI/LO source pair and no donor vehicle picker
+- technical sheet: engine/powertrain, dimensions, curb mass, drivetrain, gearbox, suspension, tyre and aerodynamic inputs, each with source/confidence metadata
+- asset inputs: supported model/scene format, textures, material definitions, collision geometry and any required authored metadata
+- output options: new ADDON identity, manufacturer/model/year/category, package destination and optional runtime fallback policy (separate from asset generation)
 
 Workflow:
-1. Scan the native `VEHICLES` folder for HI files and pair each one with the exact matching LO file. Ignore incomplete pairs and report them rather than guessing.
-2. Open candidate pairs read-only and resolve their source ID from Genesys data. The filename ID is a cross-check, not the sole source of truth.
-3. Validate each candidate against the current identity profile. Do not list an incompatible pair as ready to convert; it may be shown under an unsupported/inspection-only list with a reason.
-4. User chooses a target ADDON vehicle ID and fills manufacturer/model/year/category plus the technical specification.
-5. Set the NFS13Fix fallback donor reference to the selected native donor by default. Keep the new ADDON's own vehicle identity separate from that donor ID.
-6. Run the exact same ID-retarget pipeline on an in-memory copy of both native BNDLs. Original `VEHICLES\VEH_..._HI/LO.BNDL` files must remain byte-identical.
-7. Apply the same schema-driven physics writer as Mode A when the HI/LO inspector returns write-ready; do not introduce a separate FROM SCRATCH physics implementation.
-8. Generate the same `addon.json`, `conversion-report.json`, HI and LO outputs as Mode A, plus a clearly labelled asset-workspace scaffold.
+1. Validate the supplied technical data and assets. Report missing information explicitly; do not fill unknown vehicle-owned fields by silently copying a native car.
+2. Build the minimum complete HI/LO BND2 containers and vehicle-owned Genesys resource graph from documented schema constructors and reusable non-vehicle templates.
+3. Allocate new resource IDs and construct all required object/type relationships, import entries, pointer arrays, stream references and resource ownership metadata. No source vehicle ID or donor resource IDs exist in this mode.
+4. Generate the VehicleComponent, physical definition, HandlingBehaviour, power curve, gearbox, aero, suspension, collision, graphics/model/material/texture and other required resources from the user's inputs/assets and verified engine contracts.
+5. Resolve only documented shared/global game dependencies as external references. A shared resource is not a vehicle donor; its ownership and lifetime must be explicit in the report.
+6. Serialize HI and LO, reopen them with an independent reader, validate the complete graph, pointer/array indirections, resource/import closure, IDs, stream placement and semantic read-back. Refuse publication on any unresolved mandatory node or dangling reference.
+7. Generate the same addon.json and conversion-report.json contract as REPLACE where possible. Any fallback used by NFS13Fix must be an optional runtime safety policy, not a data source required to create or load the vehicle.
+8. Build/import the geometry and associated assets into the new graph. A placeholder workspace may be offered during development, but it must never be presented as a completed FROM SCRATCH vehicle.
+
+This mode needs a real BND2/Genesys graph builder and asset importer. It cannot be implemented by scanning native donor cars and choosing the closest match.
 
 ### Generic physical writer — current implementation
 
 The historical standalone V4.0.3 tool remains a GT-R Egoist / U9X calibration utility, but Addon Maker no longer imports its donor fingerprint or static offsets. The new Addon Maker writer uses dynamic field offsets returned by `inspect_performance_layout(hi, lo)`:
 
 - `Power_curve` scalar fields are resolved through Genesys member hashes and checked as inline float32 fields.
-- `TorqueCurve` and its count are resolved through the schema. Each torque-point record is bounded by the schema stride. The nested `TangentIn` and `TangentOut` type IDs must resolve to a `Point2D` schema containing an inline float2 `XY` member.
+- `TorqueCurve` is resolved from the complete ordered Genesys value-type descriptor, including all pointer/array/offset indirection levels and the linked count property. The reader must distinguish pointer → inline-struct array, pointer → pointer array, pointer-to-pointer and other documented layouts. Each point is followed through its actual storage representation and import references; schema stride is used only when the element is proven inline. The nested TangentIn and TangentOut type IDs must resolve to a Point2D schema containing an inline float2 XY member.
 - Every gearbox schema child is discovered through the Engine schema; its `Differential` member must be an inline float32 field.
 - Aero DesignTopSpeed and BoostTopSpeed are resolved through the AerodynamicBehaviour schema.
 - The PhysicalDefinition → RigidBodies array is decoded through schema fields, and each RigidBody.Mass absolute offset is returned.
 - HI and LO offsets are computed independently. Missing schemas, pointers where inline values are expected, fields outside the data chunk, import overlap, writable-field overlap, invalid values or mismatched torque-point counts block writing.
 
-The seven-field writer keeps the donor's torque-point count, samples the generated three-knot Hermite curve, scales existing rigid-body masses proportionally to the requested total, scales both detected aero speed scalars by the target/donor design-speed ratio and scales each detected gearbox final drive inversely by that ratio. These are explicit approximations and are recorded in `conversion-report.json`. Gear count, individual gear ratios, shift thresholds, transmission topology, tire grip, downforce, 0–100 and Rollout are not rewritten.
+In REPLACE mode, the current prototype keeps the source curve's point count and samples the generated three-knot Hermite curve; it also proportionally scales the source rigid-body mass distribution and scales detected aero and final-drive values. These are source-preserving approximations, not a FROM SCRATCH construction strategy. In FROM SCRATCH, point count, mass distribution, gearbox, aero and chassis values must be generated from the technical/asset model, not copied from another car. Gear count, individual gear ratios, shift thresholds, transmission topology, tire grip, downforce, 0–100 and Rollout remain separate modelling tasks until their schemas and calculations are implemented.
 
-This removes per-car physics fingerprints and hard-coded offsets. It does **not** remove the existing identity-retarget restrictions: the selected pair must still satisfy the current verified VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec graph and resource relationship checks. Expanding those identity graph rules is separate work from making physics writes schema-driven.
+This removes per-car physics fingerprints from the fields it currently supports; it does not make the implementation universal. The current inspector still assumes a specific TorqueCurve pointer/array representation, which is now a known defect for the intended general parser: the published Genesys description for a real MW2012 Power_curve.TorqueCurve declares a pointer → array → pointer chain, whereas the prototype reads one pointer and then assumes contiguous inline point structs. The present generic error also collapses flags/size/offset into one message. The correct next step is to decode the four ordered 2-bit Genesys value-type slots, follow the actual pointer-array/import representation, and add synthetic plus real HI/LO fixtures. Never make a layout writable merely by relaxing the pointer check.
 
-The same function is intended for both REPLACE → ADDON and FROM SCRATCH. It is wired to the **2. Générer l'ADDON** action and to the targeted `update-addon` flow for already generated packages (which deliberately skips identity retargeting). The FROM SCRATCH UI and native donor scanner are not implemented yet.
+Likewise, the current identity converter still uses a narrow V4 graph profile. Replace it with schema-driven dependency-closure discovery and a generic identity/resource-ownership transform. The five +4..+8 children and +23 handling key remain observations of one profile, not universal Chameleon rules.
+
+The same semantic physics model and validation API should serve REPLACE, FROM SCRATCH and existing-ADDON updates, but each mode needs a suitable storage adapter. REPLACE reads/writes the source vehicle's actual graph; FROM SCRATCH invokes resource constructors and serializers with no vehicle donor; existing-ADDON updates read/write the already-generated graph. The current GUI implements REPLACE and existing-ADDON update only. No no-donor FROM SCRATCH builder exists yet.
 
 ## Shared backend architecture
 
 Refactor the current command flow around one source request/plan rather than branching into separate converters:
 
-- `CreationMode`: `replace_to_addon` or `from_scratch`.
-- `VehicleSource`: source kind, HI path, LO path, verified source vehicle ID, optional native game root, and user-facing donor label.
-- `ConversionRequest`: creation mode, source pair, new ADDON ID, NFS13Fix donor/fallback ID, manufacturer/model metadata, selected technical inputs, output and overwrite policy.
-- `IdentityProfileRegistry`: retains the validated resource-graph rules for retargeting. The physical writer itself is schema-driven and does not require a donor profile.
-- `ConversionPlan`: stores the resolved source identity graph, resource ID map, optional physics write plans, manifest preview, output scaffold plan and report evidence.
-- One executor performs staged writes, read-back, semantic validation and final publication for either mode.
+- CreationMode: replace_to_addon or from_scratch.
+- ReplaceSource: HI/LO paths, detected source identity, format/version metadata and immutable source hashes.
+- FromScratchInput: new ADDON identity, technical specification, model/scene assets, textures, materials, collision input and explicit shared-resource policy; it contains no donor vehicle ID or vehicle BNDL path.
+- ConversionRequest: mode, source/input payload, target ADDON ID, manufacturer/model metadata, physics/chassis inputs, output and overwrite policy. Any runtime fallback option is optional and isolated from construction inputs.
+- ResourceGraph: typed resources, ownership (vehicle-owned vs shared/global), dependency edges, stable new IDs, import table and stream placement.
+- GenesysFieldDescriptor: raw value flags plus decoded ordered 2-bit slots and resolved storage path. It must represent nested pointers, offsets, arrays and count links without collapsing them to a boolean is_pointer.
+- ResourceGraphBuilder: schema-driven constructors/serializers for mandatory vehicle objects and their dependencies.
+- ConversionPlan: graph closure, identity transform (REPLACE), generated-resource plan (FROM SCRATCH), semantic physics plan, assets, manifest preview and report evidence.
+- One executor performs staged writes, independent read-back, graph validation and final publication for either mode.
 
 Potential module boundaries:
-- `native_vehicles.py`: scan and pair native HI/LO files; resolve display metadata when its VehicleList structure is documented.
-- `sources.py`: source selection and validation shared by both modes.
-- `physical_layout.py` / `performance.py`: dynamic Genesys field discovery, write plan, staged application and read-back. Additional adapters are only needed if another schema family genuinely differs; never create a registry of per-car offsets.
-- `assets.py`: create workspace folders and marker/readme files only until a genuine model/texture compiler exists.
+- genesys_layout.py: value-type descriptor decoding and typed pointer/array/offset traversal.
+- resource_graph.py: graph discovery, vehicle-owned/shared ownership classification and generic identity/resource-ID transform.
+- bndl_builder.py: new BND2 container/resource/import-table construction for FROM SCRATCH.
+- physical_layout.py / performance.py: semantic physics model plus per-layout serialization adapters.
+- assets.py: model/mesh, material, texture and collision import/compilation into the generated resource graph.
 
-The GUI should only collect a `ConversionRequest` and display plan/report output. It should not implement independent retargeting or physics logic.
+The GUI should only collect a ConversionRequest and display plan/report output. It should not implement independent retargeting or physics logic.
 
 ## Asset workspace scaffold
 
@@ -133,44 +143,51 @@ ADDON_<name>/
     README.md
 ```
 
-These folders are **workspace placeholders**, not runtime-loaded custom assets. The generated BNDLs continue to contain the donor's original assets until a later importer/compiler builds a valid Chameleon resource graph and rewrites all appropriate resource IDs/imports. The report and marker files must say this plainly. Do not claim that dropping FBX/OBJ/PNG files into the scaffold changes the in-game vehicle.
+These folders are workspace placeholders, not runtime-loaded custom assets. In the no-donor FROM SCRATCH mode, the generated BNDLs must not contain a cloned donor vehicle graph. A future importer/compiler must build valid Chameleon resources from supplied meshes, materials, textures and collision data, then connect them to the schema-generated vehicle graph. The report and marker files must say this plainly. Do not claim that dropping FBX/OBJ/PNG files into the scaffold changes the in-game vehicle.
 
-When a real asset pipeline is developed, it must distinguish vehicle-owned resources from shared/global resources, clone and retarget only the correct dependency closure, preserve external shared references, and validate both HI/LO. Blindly changing every nearby resource ID is prohibited.
+For REPLACE, the asset pipeline preserves/transforms the source vehicle's own dependency closure while keeping shared/global resources external where required. For FROM SCRATCH, it creates the vehicle-owned assets/resources instead of copying them from a car. Both modes must distinguish owned from shared/global resources, preserve valid external references and validate HI/LO. Blindly changing every nearby resource ID is prohibited.
 
 ## Output and safety
 
 - Reuse the a5 safe overwrite mechanism in both modes.
-- FROM SCRATCH output must be outside the game's original `VEHICLES` source directory. Reject any destination that resolves inside the native game `VEHICLES` tree.
-- Keep source BNDL hashes and timestamps in the report before/after conversion; assert the source files did not change.
-- Record `creation_mode`, verified donor ID, donor pair paths and hashes, identity profile result, physics profile key/status, write plan, read-back results and asset scaffold status in `conversion-report.json`.
-- Do not change the manifest contract just to store UI mode. Existing `donorVehicleId` remains the runtime fallback ID unless a separately tested manifest contract is introduced.
+- REPLACE source BNDLs are immutable; record their hashes and assert they remain unchanged.
+- FROM SCRATCH must not read or clone any vehicle BNDL as a donor. Any shared/global dependency must be explicitly classified and documented.
+- Record creation_mode, source/input hashes, resource ownership, dependency closure, generated IDs, schema variants, physics plan, independent read-back and asset compilation status in conversion-report.json.
+- Do not force a vehicle donor ID into the manifest for FROM SCRATCH. Audit the existing NFS13Fix donorVehicleId/fallback behavior separately; if retained for runtime safety, make it optional or independent of resource construction. No fallback vehicle may supply missing vehicle-owned resources.
 
 ## Test strategy
 
-Before UI work, prove the engine functions using synthetic fixtures and the real donor pair:
-
-1. Native scanner pairs matching HI/LO files and rejects missing/mismatched variants.
-2. Native vehicle identity is resolved from BNDL Genesys content; filename ID is checked against it.
-3. Both modes produce equivalent identity-retarget plans when given the same source HI/LO pair.
-4. FROM SCRATCH sets the selected native donor as the NFS13Fix fallback by default and creates a new, non-overlapping ADDON identity.
-5. Source HI/LO hashes remain unchanged after dry-run and conversion.
-6. Synthetic schema variants with different nested offsets use the same writer without any vehicle-ID or donor-hash fingerprint.
-7. Unknown/pointer-based/overlapping tangent or physical fields are rejected, with no mutation of the in-memory source resources.
-8. Multiple real donor pairs (including a S2000 AP2 pair) are inspected; every ready pair is converted and reopened with exact value read-back in both variants.
-9. Asset scaffold is created with README markers and no false claim of compiled model/texture support.
-10. Overwrite works in both modes and never targets the game's native `VEHICLES` directory.
-11. End-to-end test in Solo Free Roam for each donor profile before labelling it game-validated.
+1. Genesys value-type fixtures cover all ordered 2-bit combinations used by value, pointer, array, offset and count semantics.
+2. Synthetic pointer → inline array, pointer → pointer array, pointer-to-pointer and offset-based arrays are traversed exactly; malformed/dangling/import-overlapping graphs fail closed.
+3. Real REPLACE pairs with different object/resource layouts (including the Supra 122682) are inspected HI and LO, with offsets derived from actual schemas/imports rather than a vehicle profile.
+4. Resource dependency closure separates vehicle-owned resources from shared/global dependencies and can be retargeted without numeric-range assumptions.
+5. REPLACE output reopens with exact resource/import closure, ID, stream and semantic read-back; source hashes remain unchanged.
+6. FROM SCRATCH builds a minimal vehicle graph with no vehicle BNDL input, no donor identity and no donor assets; all mandatory resources and import edges are validated.
+7. FROM SCRATCH model/material/texture/collision assets are compiled/imported into the generated HI/LO graph and load in Solo Free Roam.
+8. Synthetic schema variants with different nested offsets use the same semantic writer without any vehicle-ID or donor-hash fingerprint.
+9. Unknown/overlapping fields are rejected without mutating source resources; supported pointer-array layouts are handled rather than blanket-rejected.
+10. Overwrite, staged publication and rollback work in both modes; original source BNDLs are never modified.
+11. End-to-end Solo Free Roam validation is performed for representative REPLACE and FROM SCRATCH packages before declaring either mode supported.
 
 ## Recommended implementation order
 
-1. Run the complete automated suite on v0.2.0a6 and inspect the GUI with a known donor pair.
-2. Exercise `inspect-performance` and custom `convert` on at least two real HI/LO pairs with different point/tangent offsets; the S2000 AP2 is a priority candidate.
-3. Validate the generated BNDLs in game and compare their in-game torque, speed, shifting and handling to the technical-sheet model. Keep structural/read-back success separate from game validation.
-4. Expand the identity-retarget resource graph where other valid donors differ; do not confuse identity-profile failures with physical-writer eligibility.
-5. Implement native vehicle discovery/pairing and an inspection-only donor picker.
-6. Add the FROM SCRATCH identity-only path using the existing retarget engine, source immutability checks, report mode marker and asset scaffold. Reuse the same dynamic writer when the selected native pair is write-ready.
-7. Develop the 3D/material/texture importer as a separate subsystem after the BNDL graph and resource dependency rules are documented.
+1. Fix and generalize Genesys field descriptor decoding, starting with the real TorqueCurve pointer → array → pointer representation. Add precise diagnostics and synthetic tests; do not relax validation without following the real storage graph.
+2. Complete a generic typed Genesys object/resource graph walker, including import-table traversal, pointer arrays, ownership and shared/global dependency classification.
+3. Replace the V4 vehicle identity profile with a graph-driven REPLACE transformer. Prove it against the Supra 122682 and several structurally different retail PC pairs.
+4. Generalize the semantic physics reader/writer so it consumes typed layout adapters and supports the actual storage layouts of each vehicle; report unsupported fields without inventing offsets or copying a donor layout.
+5. Build the FROM SCRATCH BND2/Genesys resource assembler with no vehicle donor, then generate mandatory identity, physical, handling, gearbox, aero, collision and graphics structures from documented schemas and technical data.
+6. Implement the model/material/texture/collision asset importer as part of the no-donor builder; a scaffold alone is not a FROM SCRATCH vehicle.
+7. Reconcile the NFS13Fix manifest/runtime contract so the generated standalone graph does not require an asset/physics donor. Keep any runtime safety fallback optional and separate.
+8. Validate both modes with independent BNDL read-back and representative Solo Free Roam tests. Optimization comes after functional portability.
 
 ## Current decision
 
-Adopt the two-mode architecture and one shared conversion engine. Keep identity-retarget validation explicit, but make physical-write eligibility depend on dynamically resolved Genesys fields in both HI and LO—not donor fingerprints or per-car offset tables. The current UI remains REPLACE-only until the native donor picker and FROM SCRATCH executor are built.
+The previous "FROM SCRATCH = clone a native donor" design is superseded and must not guide implementation.
+
+Adopt two true modes with one shared typed resource-graph engine:
+- REPLACE ports the selected vehicle's own complete vehicle-owned graph and its dependencies into a new ADDON identity. No GT-R V4 profile or per-car rules may be a permanent gate.
+- FROM SCRATCH constructs a complete standalone vehicle-owned graph and imports user-supplied assets without any vehicle donor/reference.
+- Shared/global game resources may be referenced only when their semantics and runtime ownership are documented; they are not donor vehicles.
+- A runtime fallback vehicle, if the current NFS13Fix manifest/runtime requires one, is a separate optional safety behavior and must never be used to provide missing physics/model/resources.
+
+Current implementation is still v0.2.0a7: REPLACE conversion is restricted by its V4 identity graph; physical inspection has just exposed a TorqueCurve descriptor/storage assumption that blocks the Supra; existing-ADDON reopen/update exists in code but has no real user package update test. The no-donor FROM SCRATCH resource builder and asset importer do not exist yet. Do not claim universal portability or FROM SCRATCH support until these stages have real tests and game validation.
