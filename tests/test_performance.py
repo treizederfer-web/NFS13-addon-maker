@@ -18,7 +18,7 @@ from nfs13_addon_maker.performance import (
     _locate_handling_nodes, SCHEMA_HANDLING, SCHEMA_ENGINE, SCHEMA_AERO, SCHEMA_POWER_CURVE,
     _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
     write_custom_performance, HASH_POINT_XY, _resolve_torque_curve_bases,
-    _validate_torque_curve_field,
+    _validate_torque_curve_field, _validate_nested_struct_field,
 )
 
 
@@ -178,6 +178,28 @@ class PerformanceModelTests(unittest.TestCase):
             VehiclePerformanceSpec(405, 475, 6400, 4000, 7000, 1740, 270).validate()
 
 
+    def test_nested_struct_pointer_uses_pointer_slot_width_and_nested_schema_size(self):
+        parent = SimpleNamespace(size=0x2C)
+        child = SimpleNamespace(size=0x54)
+        pointer = FieldSchema(0, 0, 0, 1, 0x54, 0x14, 1, 4, 0x01, 0)
+        _validate_nested_struct_field(pointer, parent, child, "PhysicalDefinition")
+
+        out_of_bounds = FieldSchema(0, 0, 0, 1, 0x54, 0x29, 1, 4, 0x01, 0)
+        with self.assertRaisesRegex(BundleError, "pointer slot extends beyond parent schema"):
+            _validate_nested_struct_field(out_of_bounds, parent, child, "PhysicalDefinition")
+
+        mismatched_size = FieldSchema(0, 0, 0, 1, 0x50, 0x14, 1, 4, 0x01, 0)
+        with self.assertRaisesRegex(BundleError, "pointed-to struct size does not match"):
+            _validate_nested_struct_field(mismatched_size, parent, child, "PhysicalDefinition")
+
+    def test_rigid_body_array_uses_element_schema_size_not_pointer_width(self):
+        parent = SimpleNamespace(size=0x54)
+        body_schema = SimpleNamespace(size=0xD4)
+        field = FieldSchema(0, 0, 0, 1, 0xD4, 0x40, 1, 4, 0x09, 0)
+        self.assertEqual(field.storage_ops, (1, 2))
+        self.assertLess(field.offset + 4, parent.size)
+        self.assertEqual(field.size, body_schema.size)
+
     def test_schema_driven_physical_mass_inspection_is_read_only(self):
         float_type = 0x530A6D87
         root_resource_id = 0x010000000000279D
@@ -188,10 +210,10 @@ class PerformanceModelTests(unittest.TestCase):
             return FieldSchema(type_id, 0, 0, name_hash, size, offset, 1, 4, flags, 0)
 
         db = TypeDatabase([])
-        root_schema = TypeSchema(root_resource_id, SCHEMA_RACE_PHYSICAL, "RaceCarPhysicalDefinition", 7, 0x54, 2, 0, [
-            field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 4, 0x14, 0x01),
+        root_schema = TypeSchema(root_resource_id, SCHEMA_RACE_PHYSICAL, "RaceCarPhysicalDefinition", 7, 0x2C, 2, 0, [
+            field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 0x54, 0x14, 0x01),
         ])
-        bodies_field = field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x09)
+        bodies_field = field(body_resource_id, HASH_RIGID_BODIES, 0xD4, 0x40, 0x09)
         bodies_field.count_pointer = 0x138
         bodies_field.owner_resource_id = physical_resource_id
         bodies_field.table_entry_offset = 0x100
