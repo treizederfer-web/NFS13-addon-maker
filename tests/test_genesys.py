@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from nfs13_addon_maker.bndl import Bundle, Resource, PLATFORM_PC
+from nfs13_addon_maker.bndl import Bundle, BundleError, Resource, PLATFORM_PC
 from nfs13_addon_maker.genesys import (
     TYPE_GENESYS,
     TYPE_OBJECT,
