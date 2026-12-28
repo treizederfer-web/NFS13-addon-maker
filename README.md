@@ -40,6 +40,8 @@ Unknown resources, meshes, Renderables, Model keys, materials and texture keys a
 
 These are planned stages. They must be implemented against identified schemas and validated against actual in-game loads before being labelled supported.
 
+The planned two-mode architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE conversion from native-donor FROM SCRATCH creation while keeping one shared conversion engine. This is a design document only; the current v0.2.0a5 GUI still implements the REPLACE → ADDON flow.
+
 ## Custom-performance research preview
 
 The GUI now accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and a target top speed. **Analyser / Dry-run** computes a mathematical curve preview, then leaves every source BNDL untouched. The preview marks the low-RPM torque assumption and does not pretend that the curve is already the game's effective engine map.
