@@ -74,6 +74,29 @@ ownership. The `+0x100` window is measured as a legacy-profile characteristic, n
 a universal identity-allocation rule. Physical imports and HI/LO-local incoming references still
 require exact 64-bit global incoming-reference analysis before any production retarget.
 
+## Read-only identity/resource consistency inspection
+
+Use `research/inspect_identity_consistency.py` after generating both a nested
+UniqueId v3 report and a typed HI/LO resource graph v1 report for the same
+vehicle. It links every schema-declared own GameChangerID to its full
+ResourceID and stream, identifies graph nodes without an own identity field
+(such as ConvexHull), reports HI/LO identity consistency, and lists non-own
+UniqueId fields whose numeric value matches one or more graph ResourceID low32
+keys.
+
+```powershell
+$env:PYTHONPATH = "src"
+python .\research/inspect_identity_consistency.py `
+  --nested-report .\supra-nested-identity-report-v3.json `
+  --resource-graph-report .\supra-resource-graph-report.json `
+  --output .\supra-identity-resource-consistency-v1.json
+```
+
+A matching low32 key is only a candidate relationship. The tool does not infer
+field semantics, allocate IDs, or authorize a rewrite; it is a read-only
+consistency inventory intended to keep ResourceID rows and own GameChangerID
+fields together in the later allocator design.
+
 ## Read-only global identity import classification
 
 After creating an exact full-64-bit incoming-import scan for all ResourceIDs in a
