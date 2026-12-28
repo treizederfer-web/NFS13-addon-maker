@@ -1,10 +1,11 @@
 """Read-only recursive resource-graph inspector for PC vehicle HI/LO BNDLs.
 
-This research tool follows typed resource imports from the vehicle identity roots.
-GenesysType (0x014) schema metadata is counted but not traversed. GenesysObject
-(0x015), ConvexHull (0x303), and GraphicsSpec (0x106) resources are reported as
-data dependencies. Incoming references are scoped to the supplied HI/LO pair;
-they do not prove global ownership across other vehicle bundles.
+The walker follows every locally resolved BNDL import from the vehicle identity
+roots, regardless of data resource type. GenesysType (0x014) schema metadata is
+reported separately and is not traversed as vehicle payload. Missing imports
+are recorded, not treated as proven missing assets: they may resolve in other
+game bundles. Incoming-reference evidence is scoped to the supplied HI/LO pair
+and does not prove global ownership.
 """
 from __future__ import annotations
 
@@ -30,12 +31,6 @@ try:
     from .inspect_identity_graph import _find_roots, _gcid_fields, _schema_info
 except ImportError:
     from inspect_identity_graph import _find_roots, _gcid_fields, _schema_info
-
-
-NODE_TYPES = {TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC}
-# Every supported data-resource node may itself import more supported data nodes.
-# GenesysType schema metadata remains a separate edge category and is not traversed here.
-FOLLOW_TYPES = NODE_TYPES
 
 
 def _key(resource: Resource) -> tuple[int, int, int]:
@@ -145,8 +140,11 @@ def _inspect_variant(
         info["depth_from_root"] = depth
         nodes.append(info)
 
-        if resource.type_id not in FOLLOW_TYPES:
-            continue
+        # All non-GenesysType resources can own import edges. Do not restrict
+        # traversal to a hand-maintained list of model/physics resource types:
+        # graphics, textures, animation, audio and future types can all form
+        # nested resource dependencies. GenesysType is schema metadata, handled
+        # as a special edge above.
 
         for imported in resource.imports(bundle.endian):
             local_matches = bundle.by_id(imported.resource_id)
@@ -164,6 +162,8 @@ def _inspect_variant(
             if not local_matches:
                 unresolved.append({
                     "owner_resource_id": f"0x{resource.resource_id:016X}",
+                    "owner_type_id": f"0x{resource.type_id:03X}",
+                    "owner_stream": resource.stream,
                     "owner_schema": info["schema"]["schema_name"] if info["schema"] else None,
                     "offset": f"0x{imported.offset:X}",
                     "resource_id": f"0x{imported.resource_id:016X}",
@@ -190,6 +190,8 @@ def _inspect_variant(
                     {
                         "type_id": f"0x{target.type_id:03X}",
                         "stream": target.stream,
+                        "import_count": target.import_count,
+                        "chunk0_size": len(target.chunks[0]) if target.chunks else 0,
                         "schema": _schema_info(target, type_db, bundle.endian),
                     }
                     for target in local_matches
@@ -198,7 +200,7 @@ def _inspect_variant(
             edges.append(edge)
 
             for target in local_matches:
-                if target.type_id in NODE_TYPES:
+                if target.type_id != TYPE_GENESYS:
                     if depth >= 64:
                         cutoffs.append({
                             "resource_id": edge["resource_id"],
@@ -461,7 +463,7 @@ def inspect_pair(
     )
 
     return {
-        "profile": "pc-retail-typed-resource-graph-inspection-v2",
+        "profile": "pc-retail-typed-resource-graph-inspection-v3",
         "source_vehicle_id": source_id,
         "read_only": True,
         "write_performed": False,
@@ -484,7 +486,7 @@ def main() -> int:
     parser.add_argument("--lo", required=True, help="Source PC LO BNDL")
     parser.add_argument("--source-vehicle-id", type=lambda value: int(value, 0), default=None)
     parser.add_argument("--max-nodes", type=int, default=2000)
-    parser.add_argument("--output", default="resource-graph-report-v2.json")
+    parser.add_argument("--output", default="resource-graph-report-v3.json")
     args = parser.parse_args()
 
     try:
