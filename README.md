@@ -49,6 +49,31 @@ These are planned stages. They must be implemented against identified schemas an
 
 The target architecture is documented in [research/CREATION_MODES_DESIGN.md](research/CREATION_MODES_DESIGN.md). It separates third-party REPLACE graph conversion from FROM SCRATCH standalone graph construction, with no vehicle donor/reference in the latter mode. The current v0.2.0a8 GUI supports REPLACE → ADDON and reopening/updating an existing ADDON only; the general identity graph transformer, no-donor BND2/Genesys builder and asset importer remain to be implemented.
 
+## Read-only cross-vehicle identity profiling
+
+The research helper `research/compare_identity_profiles.py` compares nested UniqueId v3 reports
+from multiple vehicles and, when available, their typed HI/LO resource-graph reports. It reports
+how many resource-own GameChangerIDs fall inside the legacy GT-R V4 `sourceID..sourceID+0x100`
+window, groups those identities by Genesys schema, and lists direct imports from each
+`RaceCarPhysicalDefinition` root. This is intended to expose vehicle-to-vehicle differences
+before broadening the production retargeter.
+
+Example (after placing the reports in the working folder):
+
+```powershell
+$env:PYTHONPATH = "src"
+python .\research\compare_identity_profiles.py `
+  --nested-report .\supra-nested-identity-report-v3.json `
+  --nested-report .\gtr-egoist-435169-nested-identity-report-v3.json `
+  --resource-graph-report .\supra-resource-graph-report.json `
+  --output .\identity-profile-comparison-v1.json
+```
+
+The output is strictly diagnostic: it does not build an ID map, modify BNDLs, or infer exclusive
+ownership. The `+0x100` window is measured as a legacy-profile characteristic, not assumed to be
+a universal identity-allocation rule. Physical imports and HI/LO-local incoming references still
+require exact 64-bit global incoming-reference analysis before any production retarget.
+
 ## Custom-performance writer
 
 The GUI accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and target top speed. **Analyser / Dry-run** computes a mathematical curve preview and a read-only compatibility report. **2. Générer l'ADDON** runs the schema-driven writer only when both HI and LO are write-ready; otherwise it stops without publishing an ADDON. The low-RPM torque assumption remains explicit and the generated curve is not claimed to be an OEM engine map.
