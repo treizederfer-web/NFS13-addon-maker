@@ -44,6 +44,49 @@ HASH_POINT_TANGENT_OUT = 0xDB35BFA5
 
 HP_RPM_PER_NM = 7127.0
 
+VEHICLE_CLASS_VALUES = ("inherit", "Exotic", "Sports", "Muscle", "Race", "SUV", "Everyday")
+TRANSMISSION_VALUES = ("RWD", "AWD", "FWD")
+TIRE_PROFILE_VALUES = ("series_sport", "super_sport", "hypercar_track")
+
+
+@dataclass(frozen=True, slots=True)
+class VehicleConfigurationSpec:
+    """Identity and chassis-configuration choices; metadata/preview only for now."""
+
+    vehicle_class: str = "inherit"
+    transmission: str = "RWD"
+    gear_count: int = 6
+    tire_profile: str = "series_sport"
+
+    def validate(self) -> None:
+        if self.vehicle_class not in VEHICLE_CLASS_VALUES:
+            raise ValueError(f"vehicle_class must be one of: {', '.join(VEHICLE_CLASS_VALUES)}")
+        if self.transmission not in TRANSMISSION_VALUES:
+            raise ValueError(f"transmission must be one of: {', '.join(TRANSMISSION_VALUES)}")
+        if isinstance(self.gear_count, bool) or not isinstance(self.gear_count, int) or not 4 <= self.gear_count <= 8:
+            raise ValueError("gear_count must be an integer between 4 and 8")
+        if self.tire_profile not in TIRE_PROFILE_VALUES:
+            raise ValueError(f"tire_profile must be one of: {', '.join(TIRE_PROFILE_VALUES)}")
+
+    def to_manifest_profile(self) -> dict[str, Any]:
+        self.validate()
+        return {
+            "transmission": self.transmission,
+            "gearCount": self.gear_count,
+            "tireProfile": self.tire_profile,
+            "application": "preview_only",
+            "bndlApplied": False,
+        }
+
+    def to_preview_dict(self) -> dict[str, Any]:
+        self.validate()
+        return {
+            "vehicleClass": self.vehicle_class,
+            "categoryInheritsDonor": self.vehicle_class == "inherit",
+            **self.to_manifest_profile(),
+            "status": "PREVIEW_ONLY_NOT_WRITTEN_TO_BNDL",
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class VehiclePerformanceSpec:
