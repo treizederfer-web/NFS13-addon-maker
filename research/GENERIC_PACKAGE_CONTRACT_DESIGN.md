@@ -1,0 +1,218 @@
+# Generic ADDON Package Contract and Resource-Graph Design
+
+**Status:** architectural target agreed on 2026-12-28. This is a design document, not a claim that the generic retargeter or no-donor builder exists.
+
+## 1. Non-negotiable end goal
+
+Addon Maker is a vehicle package compiler. It must support any PC MW2012 vehicle whose resources and schemas can be understood by the supported toolchain, not only cars matching the previously validated GT-R profile.
+
+The output is a standalone ADDON package. NFS13Fix Plus loads the package through a stable generic runtime; it must not need new source code, a new ID list or a plugin update for each car.
+
+A general system is not one that silently guesses every unknown layout. It is one that discovers supported layouts from schemas/resource graphs, validates what it understands, reports unsupported constructs precisely, and refuses unsafe output rather than borrowing a donor vehicle.
+
+## 2. Two real creation modes, one shared backend
+
+### REPLACE → ADDON
+
+Input is the actual vehicle being ported. Its own complete vehicle-owned resource graph is the source material.
+
+Required sequence:
+1. Read immutable HI/LO BNDLs and record hashes.
+2. Identify vehicle roots by verified schemas/types and semantic links, not fixed low IDs or one donor fingerprint.
+3. Build the typed dependency closure. Traverse data-resource edges and include every supported owned resource class, including object, collision/ConvexHull, graphics and other relevant typed resources.
+4. Separately classify schema/type metadata, runtime key aliases, own-identity fields, semantic references, shared/global resources and unresolved edges.
+5. Use global incoming-reference evidence plus semantic/type/ownership evidence to decide whether a resource is package-owned or shared. An incomplete scan with no incoming edge does not prove exclusive ownership.
+6. Allocate collision-free target ResourceIDs across the complete 64-bit namespaces; do not constrain allocation to sourceID + a small delta.
+7. Rewrite import ResourceIDs and only those own-identity GCID/UniqueId fields whose schema semantics have been proven. Leave shared/global references and ordinary semantic IDs unchanged.
+8. Serialize HI/LO to staged output, reopen with an independent reader, verify import closure, IDs, streams, schema fields, semantic values and resource counts.
+9. Publish atomically only after all validations pass. Source BNDLs must remain byte-identical.
+
+### FROM SCRATCH
+
+Input is a technical specification and supported 3D/material/texture/collision assets. It contains no vehicle HI/LO pair, donor ID, donor resource IDs or copied donor vehicle graph.
+
+Required sequence:
+1. Build a complete new BND2 container/resource graph using documented Genesys schema constructors and serializers.
+2. Generate vehicle identity, physical definition, handling, powertrain/gearbox, aero, suspension, collision, graphics/model/material/texture and required associated resources.
+3. Allocate every new resource identity in the appropriate namespace with collision checks.
+4. Resolve only explicitly approved game-shared resources.
+5. Compile/import provided assets and connect them to the new vehicle graph.
+6. Serialize HI/LO, reopen independently, validate all required roots, imports, pointers, arrays, stream placement and semantic read-back.
+7. Produce the same package contract and validation report as REPLACE.
+
+A placeholder workspace or an approximate donor model is not a FROM SCRATCH implementation.
+
+## 3. Shared typed resource-graph model
+
+Each node should retain at least:
+- complete ResourceID (64-bit);
+- type ID and decoded type/schema;
+- HI/LO variant and stream/chunk location;
+- schema fields, including pointer/offset/array/count relationships;
+- candidate own-identity fields with evidence;
+- incoming/outgoing import edges and edge type;
+- ownership classification and confidence/evidence;
+- source package/source vehicle information for reports only.
+
+Each edge must not be treated as equivalent:
+- import/resource reference;
+- Genesys type/schema metadata reference;
+- inline/pointer/array traversal inside an object;
+- own-identity GCID field;
+- semantic vehicle ID or gameplay reference;
+- runtime key/symbol lookup;
+- external shared/global dependency.
+
+The graph engine should separate discovery, ownership classification, identity allocation, rewriting and validation. A change to one phase must not silently alter the others.
+
+### Ownership classes
+
+- **vehicle_owned:** generated/copied into this ADDON and eligible for new identity allocation.
+- **game_shared:** external game resource with documented purpose and runtime lifetime; keep its reference unchanged.
+- **addon_dependency:** optional future dependency on another versioned package; only after deterministic dependency resolution and lifetime ownership are implemented.
+- **unresolved:** unknown ownership, missing target or ambiguous semantics; blocks publication when mandatory.
+
+Never infer ownership from:
+- ResourceID low32 distance from vehicle ID;
+- a hard-coded list of sourceID offsets;
+- a single known vehicle's exact number of children;
+- missing incoming references in one/two source BNDLs;
+- a UniqueId field solely because it equals a low32 value without checking schema semantics and graph evidence.
+
+## 4. Lessons from the validated GT-R / inspected Supra
+
+The previous GT-R V4 profile proves one concrete car layout, not a Chameleon format rule.
+
+The Supra 122682 reports demonstrated why numeric-profile retargeting is insufficient:
+- the physical definition imports five ConvexHull nodes at deltas 5442, 5443, 5444, 5445 and 397809, not five resources at sourceID +4..+8;
+- HandlingBehaviour is at source delta 2459, beyond the current +0x100 retarget window;
+- VehicleComponent links additional objects such as VehicleCameraContainer, HandlingBehaviour, Vehicle_Sound, VehicleCategoryInfo, ControlMesh and TyreVfxBehaviour;
+- resource IDs, GenesysType metadata, GCIDs and semantic UniqueId fields need separate handling.
+
+The 2026-12-28 full incoming-import scan for the Supra graph found 3,853 filtered edges and no unresolved edges in the scanned root, but every edge target had multiple matching resource-table locations. The root also contained installed mods. Classification was therefore scoped to serialized BNDL import tables in that root. It did not prove global runtime ownership or absence of non-import references.
+
+The resulting classification is evidence for further analysis, not a blanket ownership rule:
+- 24 graph ResourceIDs had observed incoming refs from other game BNDLs;
+- 30 were observed only from the same Supra HI/LO pair in that scanned import catalog;
+- 4 roots had no incoming edges observed.
+The 24 externally referenced resources must not be renumbered in place. Clone/rewire only if semantics require package-private data; otherwise preserve a proven shared dependency. The 30 pair-only resources are candidates for deeper ownership validation, not automatically owned. Four root resources are not automatic allocator candidates.
+
+See the companion file `SUPRA_122682_GLOBAL_IMPORT_CLASSIFICATION_2026-12-28.md` in dumps-and-other-files for scope and counts.
+
+## 5. Current implementation blockers (main audited 2026-12-28)
+
+### Manifest generation
+
+`src/nfs13_addon_maker/manifest.py`:
+- `build_addon_manifest()` currently requires `donor_vehicle_id` as a mandatory argument.
+- It writes `donorVehicleId` to the manifest.
+- This is current schema-v1 compatibility behavior, not the target contract.
+
+### CLI orchestration
+
+`src/nfs13_addon_maker/cli.py`:
+- conversion defaults donor_id to source_id when the optional `--donor-vehicle-id` is omitted;
+- the plan command still describes/uses the verified V4 identity retarget profile;
+- conversion's current manifest creation passes donor_vehicle_id into the manifest builder.
+
+Removing this argument from the CLI before the runtime supports package-owned resource routing would only hide the dependency.
+
+### Identity retargeter
+
+`src/nfs13_addon_maker/retarget.py`:
+- `_identify_bundle()` hard-requires the five physical child IDs in namespace 0x01000000 at sourceID +4..+8.
+- `build_id_map()` constrains candidate resource/GCID identities to sourceID..sourceID+0x100.
+- The target ID is also required to leave a +0x100 range.
+- own GCID updates are currently associated with the narrow ID map/profile assumptions.
+
+Replace these rules with the graph model above. Do not simply remove the child guard or increase the numeric range. The implementation must discover the actual typed graph and prove ownership before allocating or rewriting.
+
+## 6. Manifest / package contract direction
+
+The package contract is shared by Addon Maker and NFS13Fix Plus. The Maker is the producer/compiler; NFS13Fix is the consumer/runtime. They need a single versioned specification plus compatibility fixtures.
+
+Conceptual package contents:
+- `addon.json`: package schema version, vehicle/manufacturer identity, bundle paths, runtime compatibility, display metadata;
+- HI/LO BNDLs;
+- optional generated resource catalog mapping runtime lookup symbols/context to typed ResourceIDs/streams;
+- explicit shared/global dependencies;
+- SHA-256 hashes and conversion/validation report.
+
+The actual catalog is not optional if runtime key-to-ResourceID mapping cannot be derived unambiguously from BNDL contents at startup. The final decision must follow the runtime lookup audit, not preference.
+
+ResourceID must be serialized as a 16-hex-digit string. Vehicle ID can remain a constrained integer if the engine's signed/unsigned rules are proven.
+
+No executable scripts, per-package DLL hooks or per-vehicle code. The runtime can maintain compatibility with the current schema v1 temporarily, but a true standalone package schema must omit mandatory donorVehicleId. A schema v2 example must not be treated as released until the runtime contract and parser/loader are implemented together.
+
+## 7. Runtime integration contract
+
+The consumer requires:
+1. package discovery with isolated validation;
+2. deterministic registration of manufacturer and vehicle metadata;
+3. a vehicle-context lookup path that survives nested resource requests;
+4. resource routing keyed by package context plus the true lookup identity/type/variant, not a donor alias;
+5. exact resolution of vehicle-owned resources from the package's own bundles;
+6. an explicit allowlist/manifest for shared resources;
+7. a defined failure path for mandatory unresolved resources;
+8. bounded native allocations and rollback-safe publication.
+
+The runtime audit must determine the meaning of every native 32-bit key before building the catalog. A key passed to a native resource lookup is not assumed to be ResourceID.low32. For handling, physical, sound, competitor sound, camera, upgrade, collision, model and other resources, document the producer of the key, request context, BNDL relation and current fallback behavior.
+
+## 8. Conversion report and package validation
+
+A package should carry or generate a reopenable report containing:
+- creation mode and source/input file hashes;
+- source/target vehicle IDs and package identity;
+- HI/LO root identities and resource counts;
+- every discovered node and typed dependency edge;
+- ownership classification with reason/evidence;
+- ID allocation table and all import/own-identity rewrites;
+- unchanged external shared references;
+- unresolved/unsupported resources and their severity;
+- schema versions and stream placement;
+- semantic physics read/write results;
+- independent reopen/read-back checks;
+- asset importer/geometry/material/texture/collision status;
+- final package hashes.
+
+The package publisher must refuse a package with an unresolved mandatory edge, target ID collision, inconsistent HI/LO graphs or failed read-back. Source BNDLs are immutable.
+
+## 9. Required test strategy
+
+### Unit / synthetic
+- variable root IDs and namespace prefixes;
+- arbitrary child counts and ResourceID deltas;
+- multiple streams and duplicate resource IDs in different bundle tables;
+- package-owned/shared/unresolved graph cases;
+- own GCID versus unrelated UniqueId fields;
+- collision handling against existing game IDs and other installed packages;
+- pointer → array → pointer and inline array storage paths;
+- malformed graphs, missing imports and rollback behavior.
+
+### Real retail inputs
+- validated GT-R 435169;
+- Supra 122682;
+- at least two more vehicles with materially different object/physical/graphics layouts;
+- clean retail import catalogs where possible, distinct from a modded install root.
+
+### Package/runtime acceptance
+- two ADDON packages load together with disjoint vehicle and resource identities;
+- neither package can resolve the other's private resources accidentally;
+- a donorless manifest loads in the runtime with no donor alias;
+- missing required resources cause an explicit package failure;
+- Solo Free Roam verifies list selection, CarSwap, handling/physics, model, collision, audio, upgrades and reload behavior.
+
+## 10. Implementation order
+
+1. Finish runtime request/context/key audit in NFS13Fix Plus.
+2. Finish the typed resource graph and ownership model in Addon Maker.
+3. Lock the shared manifest/catalog contract from the evidence above.
+4. Implement collision-free identity allocation and REPLACE graph transform.
+5. Validate more real vehicles and independent read-back.
+6. Implement the generic NFS13Fix Package Registry and Resource Resolver.
+7. Coordinate v2 manifest writing/parsing and keep explicit legacy-v1 migration.
+8. Implement FROM SCRATCH BND2/Genesys construction and asset import.
+9. Complete multi-package Solo Free Roam tests.
+10. Performance optimization only after functional portability is proven.
+
+The next immediate Addon Maker task is generic graph discovery/ownership classification, while NFS13Fix work continues the resource lookup lifecycle audit. Do not implement donorless parsing before the runtime resource map is understood.
