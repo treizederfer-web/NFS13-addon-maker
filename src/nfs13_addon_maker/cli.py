@@ -406,13 +406,15 @@ def cmd_update_addon(args: argparse.Namespace) -> int:
         "specification": spec.to_dict(),
     })
     report["performance_update_history"] = history
+    report["vehicle_configuration_preview"] = configuration.to_preview_dict()
     report["performance_preview"] = preview
     report["performance_layout"] = layout
     report["performance_physics_write"] = write_report
     report["performance_update"] = {
         "updated_existing_addon": True,
         "vehicle_id": vehicle_id,
-        "preserved_addon_manifest": True,
+        "updated_custom_performance_manifest": True,
+        "preserved_addon_identity": True,
         "preserved_other_files": True,
         "identity_retarget_performed": False,
     }
