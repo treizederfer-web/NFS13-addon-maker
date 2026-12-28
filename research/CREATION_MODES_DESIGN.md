@@ -2,7 +2,7 @@
 
 **Status:** two-mode UI/backend is still a design plan; schema-driven physics writer is implemented  
 **Applies to:** NFS13 Addon Maker  
-**Current code baseline:** v0.2.0a7 (dynamic writer; REPLACE → ADDON plus existing ADDON performance update; FROM SCRATCH still pending)  
+**Current code baseline:** v0.2.0a8 (Genesys storage descriptor + supported TorqueCurve array traversal; REPLACE → ADDON plus existing ADDON performance update; FROM SCRATCH still pending)  
 **Date:** 2026-12-28
 
 ## Objective
@@ -86,7 +86,7 @@ The historical standalone V4.0.3 tool remains a GT-R Egoist / U9X calibration ut
 
 In REPLACE mode, the current prototype keeps the source curve's point count and samples the generated three-knot Hermite curve; it also proportionally scales the source rigid-body mass distribution and scales detected aero and final-drive values. These are source-preserving approximations, not a FROM SCRATCH construction strategy. In FROM SCRATCH, point count, mass distribution, gearbox, aero and chassis values must be generated from the technical/asset model, not copied from another car. Gear count, individual gear ratios, shift thresholds, transmission topology, tire grip, downforce, 0–100 and Rollout remain separate modelling tasks until their schemas and calculations are implemented.
 
-This removes per-car physics fingerprints from the fields it currently supports; it does not make the implementation universal. The current inspector still assumes a specific TorqueCurve pointer/array representation, which is now a known defect for the intended general parser: the published Genesys description for a real MW2012 Power_curve.TorqueCurve declares a pointer → array → pointer chain, whereas the prototype reads one pointer and then assumes contiguous inline point structs. The present generic error also collapses flags/size/offset into one message. The correct next step is to decode the four ordered 2-bit Genesys value-type slots, follow the actual pointer-array/import representation, and add synthetic plus real HI/LO fixtures. Never make a layout writable merely by relaxing the pointer check.
+This removes per-car physics fingerprints from the fields it currently supports; it does not make the implementation universal. The inspector now decodes the four ordered 2-bit Genesys value-type slots and supports pointer → inline-struct array plus pointer → array → chunk-local point pointers. It validates each point's bounds/alignment/uniqueness and checks the Genesys count-property link against the declared count field. External resource-import-backed point entries and other operator chains still fail closed until a resource-aware adapter is implemented. Synthetic coverage passes, but the real Supra 122682 HI/LO pair has not yet been rerun; do not treat the public schema printout or synthetic tests as proof of the actual BNDL's element ownership.
 
 Likewise, the current identity converter still uses a narrow V4 graph profile. Replace it with schema-driven dependency-closure discovery and a generic identity/resource-ownership transform. The five +4..+8 children and +23 handling key remain observations of one profile, not universal Chameleon rules.
 
@@ -190,4 +190,4 @@ Adopt two true modes with one shared typed resource-graph engine:
 - Shared/global game resources may be referenced only when their semantics and runtime ownership are documented; they are not donor vehicles.
 - A runtime fallback vehicle, if the current NFS13Fix manifest/runtime requires one, is a separate optional safety behavior and must never be used to provide missing physics/model/resources.
 
-Current implementation is still v0.2.0a7: REPLACE conversion is restricted by its V4 identity graph; physical inspection has just exposed a TorqueCurve descriptor/storage assumption that blocks the Supra; existing-ADDON reopen/update exists in code but has no real user package update test. The no-donor FROM SCRATCH resource builder and asset importer do not exist yet. Do not claim universal portability or FROM SCRATCH support until these stages have real tests and game validation.
+Current implementation is still v0.2.0a8: REPLACE conversion is restricted by its V4 identity graph; physical inspection now has descriptor-driven TorqueCurve reading, but the Supra HI/LO pair still needs to be rerun to confirm its concrete storage variant; existing-ADDON reopen/update exists in code but has no real user package update test. The no-donor FROM SCRATCH resource builder and asset importer do not exist yet. Do not claim universal portability or FROM SCRATCH support until these stages have real tests and game validation.
