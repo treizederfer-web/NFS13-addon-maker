@@ -282,3 +282,19 @@ Repeat with source ID 435169 and the exact GT-R source HI/LO pair to compare a s
 The profile-versioning follow-up is included in code commit `18b2ab75aeedd2887c0971d47009261fa707c1c5`; the matching regression assertion is in `8352d3e02603839bf0c2de793e56377cc13e2b94`. GitHub Actions run **52290357368** completed successfully. The unittest job executed **116 tests**, and `test_graph_walk_follows_graphics_and_convex_hull_imports` passed.
 
 No package BNDL was opened or modified by this CI run. The real Supra/GT-R v2 inspection remains separate and must use the exact source HI/LO pairs that generated the v1 reports.
+
+
+## 16. Stream-aware and ambiguous-target reporting milestone
+
+The v2 inspector now makes duplicate/multi-stream target resolution explicit:
+- _key() already distinguishes resource entries by full ResourceID, stream and in-memory entry identity.
+- Edge records now include target_type_ids, target_streams and ambiguous_target_type.
+- _edge_kind() reports ambiguous_target_types whenever one ResourceID resolves to more than one type in the active bundle, rather than silently selecting the first known type category.
+- This is diagnostic only; it does not decide which stream the native runtime uses. ResourceID + type + stream + runtime request context must still be mapped before retargeting or loader routing.
+
+Commits:
+- Inspector: `e863130ee2adb9a0c0cf3c5f15d9f130266f2c0f`
+- Synthetic test: `6166d7794f0caa67351fe73fe8df89a3eb38801b`
+- GitHub Actions run **52291050169**: success; **117 tests**. Both the recursive GraphicsSpec/ConvexHull test and the duplicate ResourceID across stream 0/2 with mixed target type test passed.
+
+The new test demonstrates that two local entries sharing one ResourceID but appearing in streams 0 and 2 are both kept in the discovered node list, and the importing edge is explicitly flagged as ambiguous across target types. This is an important safeguard: do not collapse entries solely by ResourceID or infer a single runtime target from an arbitrary match.
