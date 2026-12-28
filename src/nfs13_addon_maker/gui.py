@@ -423,12 +423,12 @@ def main() -> int:
         fields["model"].set(str(manifest.get("model", "")))
         fields["description"].set(str(manifest.get("description", "")))
         fields["year"].set(str(manifest.get("year", "")))
-        fields["output"].set(str(project["directory"]))
         overwrite_existing_var.set(False)
 
         if auto_install_var.get():
             auto_install_var.set(False)
             toggle_auto_install()
+        fields["output"].set(str(project["directory"]))
 
         manufacturer_name = manifest.get("manufacturerName")
         if manufacturer_name:
@@ -685,6 +685,7 @@ def main() -> int:
                     progress.stop()
                     for button in buttons:
                         button.configure(state="normal")
+                    update_button.configure(state="normal" if existing_project else "disabled")
                 elif kind == "maker_error":
                     status.set("Impossible de charger les constructeurs.")
                     result.insert("end", "Erreur de lecture des constructeurs : " + str(payload) + "\n")
@@ -695,6 +696,7 @@ def main() -> int:
                         load_makers_button.configure(state="normal")
                     if browse_game_button.winfo_exists():
                         browse_game_button.configure(state="normal")
+                    update_button.configure(state="normal" if existing_project else "disabled")
                     messagebox.showerror("Constructeurs introuvables", str(payload))
                 elif kind == "done":
                     mode, code, stdout, stderr = payload  # type: ignore[misc]
@@ -713,12 +715,14 @@ def main() -> int:
                         messagebox.showerror("Erreur Addon Maker", "La commande a échoué. Consulte le rapport dans la zone de sortie.")
                     for button in buttons:
                         button.configure(state="normal")
+                    update_button.configure(state="normal" if existing_project else "disabled")
                     progress.stop()
                 elif kind == "error":
                     status.set("Erreur pendant l'exécution.")
                     result.insert("end", str(payload) + "\n")
                     for button in buttons:
                         button.configure(state="normal")
+                    update_button.configure(state="normal" if existing_project else "disabled")
                     progress.stop()
         except queue.Empty:
             pass
