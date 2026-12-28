@@ -27,6 +27,7 @@ TYPE_IDS = {
     0x279D: 0x010000000000279D,
     0x2834: 0x0100000000002834,
     0x27D6: 0x01000000000027D6,
+    0x2BAD: 0x0100000000002BAD,
 }
 
 
@@ -92,19 +93,34 @@ def make_physical_child(resource_id: int, index: int) -> Resource:
     )
 
 
-def make_variant(variant: str, *, include_v4_children: bool = True) -> Bundle:
+def make_variant(
+    variant: str,
+    *,
+    include_v4_children: bool = True,
+    include_unmapped_own_camera: bool = False,
+) -> Bundle:
     handling_id = NS_OBJECT | (SOURCE_ID + 23)
     child_ids = [NS_OBJECT | (SOURCE_ID + delta) for delta in range(4, 9)]
     component_id = NS_OBJECT | SOURCE_ID
     physical_id = NS_PHYSICAL | SOURCE_ID
     graphics_id = (NS_GRAPHICS_HI if variant == "HI" else NS_GRAPHICS_LO) | SOURCE_ID
 
+    component_imports = [(0x44, handling_id)]
     resources = [
         make_schema(0x2AA1, "Genesys.Gen.VehicleComponent", 0x80, [(0x5C, UNIQUE_ID_TYPE)]),
         make_schema(0x279D, "Genesys.Gen.RaceCarPhysicalDefinition", 0x50, [(0x0C, UNIQUE_ID_TYPE)]),
         make_schema(0x2834, "Genesys.Gen.HandlingBehaviour", 0x40, [(0x0C, UNIQUE_ID_TYPE)]),
         make_schema(0x27D6, "Genesys.Gen.Engine", 0xF0, [(0xEC, UNIQUE_ID_TYPE)]),
-        make_object(component_id, 0x2AA1, 0x80, 0x5C, SOURCE_ID, [(0x44, handling_id)]),
+    ]
+    if include_unmapped_own_camera:
+        camera_id = NS_OBJECT | (SOURCE_ID + 213)
+        component_imports.insert(0, (0x0C, camera_id))
+        resources.extend([
+            make_schema(0x2BAD, "Genesys.Gen.VehicleCameraContainer", 0x40, [(0x0C, UNIQUE_ID_TYPE)]),
+            make_object(camera_id, 0x2BAD, 0x40, 0x0C, SOURCE_ID + 213),
+        ])
+    resources.extend([
+        make_object(component_id, 0x2AA1, 0x80, 0x5C, SOURCE_ID, component_imports),
         make_object(
             physical_id, 0x279D, 0x50, 0x0C, SOURCE_ID,
             [(0x20 + index * 4, child_id) for index, child_id in enumerate(child_ids)]
@@ -114,10 +130,10 @@ def make_variant(variant: str, *, include_v4_children: bool = True) -> Bundle:
         Resource(
             resource_id=graphics_id, type_id=TYPE_GRAPHICS_SPEC, stream=0, flags=0, padding=0,
             import_offset=0, import_count=0,
-            uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[0, 0, 0, 0],
+            uncompressed_alignment=[0, 0, 0, 0], stored_alignment=[None, None, None, None],
             chunks=[b"graphics-spec", b"", b"", b""], stored_chunks=[None, None, None, None],
         ),
-    ]
+    ])
     if variant == "LO":
         engine_id = 0x010000000000BEEF
         resources.extend([
@@ -172,6 +188,26 @@ class RetargetProfileTests(unittest.TestCase):
         self.assertGreater(hi_check["gamechanger_fields_checked"], 0)
         self.assertGreater(lo_check["gamechanger_fields_checked"], hi_check["gamechanger_fields_checked"])
 
+
+    def test_audits_own_gcid_updates_without_resource_row_retarget(self):
+        hi = make_variant("HI", include_unmapped_own_camera=True)
+        lo = make_variant("LO", include_unmapped_own_camera=True)
+
+        report, id_map, _identities = create_retarget_plan(hi, lo, TARGET_ID)
+
+        camera_id = NS_OBJECT | (SOURCE_ID + 213)
+        self.assertNotIn(camera_id, id_map)
+        audit = report["gcid_resource_linkage_audit"]
+        self.assertTrue(audit["review_required_before_generic_retarget"])
+        for variant in ("HI", "LO"):
+            counts = audit["counts_by_variant"][variant]
+            self.assertEqual(counts["own_gcid_updates_without_resource_id_retarget"], 1)
+            self.assertEqual(counts["updates_on_resource_ids_outside_retarget_map"], 1)
+
+        entry = audit["own_gcid_updates_without_resource_id_retarget"][0]
+        self.assertEqual(entry["resource_id"], f"0x{camera_id:016X}")
+        self.assertEqual(entry["old_value"], SOURCE_ID + 213)
+        self.assertEqual(entry["new_value"], TARGET_ID + 213)
 
     def test_cli_convert_writes_complete_addon_folder_atomically(self):
         hi = make_variant("HI")
