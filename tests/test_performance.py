@@ -17,11 +17,58 @@ from nfs13_addon_maker.performance import (
     HASH_MAIN_RIGID_BODY_INDEX, HASH_RIGID_BODY_MASS, SCHEMA_RACE_PHYSICAL,
     _locate_handling_nodes, SCHEMA_HANDLING, SCHEMA_ENGINE, SCHEMA_AERO, SCHEMA_POWER_CURVE,
     _resolve_inline_xy, _torque_sample_positions, _hermite_value_and_slope,
-    write_custom_performance, HASH_POINT_XY,
+    write_custom_performance, HASH_POINT_XY, _resolve_torque_curve_bases,
 )
 
 
 class PerformanceModelTests(unittest.TestCase):
+    def test_torque_point_resolver_follows_pointer_array_of_pointers(self):
+        data = bytearray(0x200)
+        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x19, 0)
+        point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
+        struct.pack_into("<I", data, 0x10, 0x40)
+        struct.pack_into("<III", data, 0x40, 0xA0, 0xC0, 0xE0)
+
+        array_pointer, point_bases, entry_offsets = _resolve_torque_curve_bases(
+            bytes(data), 0x10, field, 3, point_schema, "<", [], "test TorqueCurve"
+        )
+        self.assertEqual(array_pointer, 0x40)
+        self.assertEqual(point_bases, [0xA0, 0xC0, 0xE0])
+        self.assertEqual(entry_offsets, [0x40, 0x44, 0x48])
+
+    def test_torque_point_resolver_keeps_inline_struct_array_supported(self):
+        data = bytearray(0x200)
+        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x09, 0)
+        point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
+        struct.pack_into("<I", data, 0x10, 0x40)
+
+        array_pointer, point_bases, entry_offsets = _resolve_torque_curve_bases(
+            bytes(data), 0x10, field, 3, point_schema, "<", [], "test TorqueCurve"
+        )
+        self.assertEqual(array_pointer, 0x40)
+        self.assertEqual(point_bases, [0x40, 0x60, 0x80])
+        self.assertEqual(entry_offsets, [-1, -1, -1])
+
+    def test_torque_point_resolver_rejects_external_imports_and_duplicate_pointers(self):
+        data = bytearray(0x200)
+        field = FieldSchema(0, 0, 0, 1, 4, 0, 1, 4, 0x19, 0)
+        point_schema = SimpleNamespace(size=0x20, alignment_log2=2)
+        struct.pack_into("<I", data, 0x10, 0x40)
+        struct.pack_into("<III", data, 0x40, 0xA0, 0xC0, 0xE0)
+
+        with self.assertRaisesRegex(BundleError, "external resource import"):
+            _resolve_torque_curve_bases(
+                bytes(data), 0x10, field, 3, point_schema, "<",
+                [SimpleNamespace(offset=0x44, resource_id=0x0100000000001234)],
+                "test TorqueCurve",
+            )
+
+        struct.pack_into("<III", data, 0x40, 0xA0, 0xA0, 0xE0)
+        with self.assertRaisesRegex(BundleError, "duplicate torque-point"):
+            _resolve_torque_curve_bases(
+                bytes(data), 0x10, field, 3, point_schema, "<", [], "test TorqueCurve"
+            )
+
     def setUp(self):
         self.spec = VehiclePerformanceSpec(405, 475, 4000, 6400, 7000, 1740, 270)
 
