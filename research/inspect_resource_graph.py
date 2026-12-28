@@ -33,6 +33,7 @@ except ImportError:
 
 
 FOLLOW_TYPES = {TYPE_OBJECT}
+NODE_TYPES = {TYPE_OBJECT, TYPE_CONVEX_HULL, TYPE_GRAPHICS_SPEC}
 
 
 def _key(resource: Resource) -> tuple[int, int, int]:
@@ -190,7 +191,7 @@ def _inspect_variant(
             edges.append(edge)
 
             for target in local_matches:
-                if target.type_id in FOLLOW_TYPES:
+                if target.type_id in NODE_TYPES:
                     if depth >= 64:
                         cutoffs.append({
                             "resource_id": edge["resource_id"],
@@ -265,14 +266,22 @@ def _inspect_variant(
 def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
     hi_ids = {node["resource_id"] for node in hi["nodes"]}
     lo_ids = {node["resource_id"] for node in lo["nodes"]}
-    hi_edges = {
-        (edge["owner_resource_id"], edge["offset"], edge["resource_id"], edge["edge_kind"])
-        for edge in hi["edges"]
-    }
-    lo_edges = {
-        (edge["owner_resource_id"], edge["offset"], edge["resource_id"], edge["edge_kind"])
-        for edge in lo["edges"]
-    }
+    def edge_key(edge: dict[str, Any]) -> tuple:
+        target_signature = tuple(sorted(
+            (target["type_id"], target["stream"])
+            for target in edge["targets"]
+        ))
+        return (
+            edge["owner_resource_id"],
+            edge["owner_stream"],
+            edge["offset"],
+            edge["resource_id"],
+            edge["edge_kind"],
+            target_signature,
+        )
+
+    hi_edges = {edge_key(edge) for edge in hi["edges"]}
+    lo_edges = {edge_key(edge) for edge in lo["edges"]}
     return {
         "same_resource_id_set": hi_ids == lo_ids,
         "hi_only_resource_ids": sorted(hi_ids - lo_ids),
@@ -281,11 +290,14 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
         "hi_only_edges": [
             {
                 "owner_resource_id": owner,
+                "owner_stream": owner_stream,
                 "offset": offset,
                 "resource_id": target,
                 "edge_kind": kind,
+                "target_signature": target_signature,
             }
-            for owner, offset, target, kind in sorted(hi_edges - lo_edges)
+            for owner, owner_stream, offset, target, kind, target_signature
+            in sorted(hi_edges - lo_edges)
         ],
         "lo_only_edges": [
             {
@@ -294,7 +306,8 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
                 "resource_id": target,
                 "edge_kind": kind,
             }
-            for owner, offset, target, kind in sorted(lo_edges - hi_edges)
+            for owner, owner_stream, offset, target, kind, target_signature
+            in sorted(lo_edges - hi_edges)
         ],
     }
 
