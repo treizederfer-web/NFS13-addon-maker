@@ -397,12 +397,18 @@ def _resolve_torque_curve_bases(
 
 def _nested_base(data: bytes, parent_base: int, field, label: str) -> int:
     position = parent_base + field.offset
-    if field.starts_with_pointer:
+    storage_ops = field.storage_ops
+    if not storage_ops:
+        return position
+    if storage_ops == (VALUE_TYPE_POINTER,):
         pointer = _read_u32(data, position, label + " pointer")
         if pointer == 0:
             raise BundleError(f"{label}: null Genesys pointer")
         return pointer
-    return position
+    raise BundleError(
+        f"{label}: nested object storage path {field.storage_path} is not supported "
+        f"by this object resolver (raw flags={field.flags:#04x})"
+    )
 
 
 def _resolve_inline_xy(type_db: TypeDatabase, field, label: str):
@@ -477,6 +483,14 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
         raise BundleError(
             "PhysicalDefinition.RigidBodies requires pointer -> inline array storage; "
             f"found {bodies_field.storage_path} (flags={bodies_field.flags:#04x})"
+        )
+    linked_count = type_db.resolve_array_count_field(physical_schema, bodies_field)
+    if linked_count.name_hash != HASH_RIGID_BODIES_COUNT or linked_count.offset != count_field.offset:
+        raise BundleError(
+            "PhysicalDefinition.RigidBodies array-count link does not resolve to "
+            "the declared RigidBodiesCount field "
+            f"(linked_hash={linked_count.name_hash:#010x}, linked_offset={linked_count.offset:#x}, "
+            f"expected_offset={count_field.offset:#x})"
         )
     if not count_field.is_inline or count_field.size != 2 or count_field.offset < 0 or count_field.offset + 2 > physical_schema.size:
         raise BundleError("PhysicalDefinition.RigidBodiesCount is not an in-schema inline uint16")
@@ -648,6 +662,13 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 f"(offset={pointer_field.offset:#x}, size={pointer_field.size:#x}, schema={power_schema.size:#x})"
             )
         count_pos = power_base + count_field.offset
+        linked_count = type_db.resolve_array_count_field(power_schema, pointer_field)
+        if linked_count.name_hash != HASH_TORQUE_CURVE_COUNT or linked_count.offset != count_field.offset:
+            raise BundleError(
+                f"{variant}: TorqueCurve array-count link does not resolve to TorqueCurveCount "
+                f"(linked_hash={linked_count.name_hash:#010x}, linked_offset={linked_count.offset:#x}, "
+                f"expected_offset={count_field.offset:#x})"
+            )
         if not count_field.is_inline or count_field.size != 1 or count_field.offset < 0 or count_field.offset + 1 > power_schema.size or count_pos >= len(data):
             raise BundleError(
                 f"{variant}: TorqueCurveCount is not an in-schema inline uint8 "
@@ -671,7 +692,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         power_scalars = {}
         for key, name_hash in power_fields.items():
             field = _schema_field(type_db, power_schema, name_hash, "Power_curve." + key)
-            if field.flags != 0 or field.size != 4 or field.offset < 0 or field.offset + 4 > power_schema.size:
+            if not field.is_inline or field.size != 4 or field.offset < 0 or field.offset + 4 > power_schema.size:
                 raise BundleError(f"{variant}: Power_curve.{key} is not an in-schema inline float32")
             power_scalars[key] = {
                 "value": _read_f32(data, power_base + field.offset, "Power_curve." + key, bundle.endian),
@@ -721,7 +742,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 "parent_xy_offset": f"0x{base + xy_field.offset:X}",
                 "parent_xy_float2": (
                     list(struct.unpack_from(bundle.endian + "2f", data, base + xy_field.offset))
-                    if xy_field.flags == 0 and xy_field.size == 8 else None
+                    if xy_field.is_inline and xy_field.size == 8 else None
                 ),
                 "tangent_in_field_offset": f"0x{ti:X}",
                 "tangent_in_raw": data[ti:ti + tangent_in_field.size].hex(),
@@ -766,7 +787,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         aero_design = _schema_field(type_db, aero_schema, HASH_AERO_DESIGN_SPEED, "AerodynamicBehaviour.DesignTopSpeed")
         aero_boost = _schema_field(type_db, aero_schema, HASH_AERO_BOOST_SPEED, "AerodynamicBehaviour.BoostTopSpeed")
         if any(
-            field.flags != 0 or field.size != 4 or field.offset < 0 or field.offset + 4 > aero_schema.size
+            not field.is_inline or field.size != 4 or field.offset < 0 or field.offset + 4 > aero_schema.size
             for field in (aero_design, aero_boost)
         ):
             raise BundleError(f"{variant}: aerodynamic speed fields are not in-schema inline float32 values")
@@ -782,7 +803,7 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 raise BundleError(f"{variant}: Engine.Gearbox member is an array; its dynamic layout is not yet supported")
             base = _nested_base(data, node["engine_base"], field, "Engine.Gearbox")
             diff = _schema_field(type_db, child, HASH_GEARBOX_DIFFERENTIAL, "Gearbox.Differential")
-            if diff.flags != 0 or diff.size != 4 or diff.offset < 0 or diff.offset + 4 > child.size:
+            if not diff.is_inline or diff.size != 4 or diff.offset < 0 or diff.offset + 4 > child.size:
                 raise BundleError(f"{variant}: Gearbox.Differential is not an in-schema inline float32 field")
             gearboxes.append({
                 "base": f"0x{base:X}",
