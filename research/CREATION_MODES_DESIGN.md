@@ -236,3 +236,16 @@ Le module `src/nfs13_addon_maker/resource_types.py` fournit des noms de référe
 - Tests: commit `568a635721608445e90ee2371d28dcbc08f3549d`, CI #52295091433 success, 123 tests.
 
 Les labels Model (0x051), PolygonSoupList (0x060), AnimationList (0x0B0), Skeleton (0x0B2) et Animation (0x0B3) améliorent l'analyse du graphe, mais n'autorisent aucune décision d'ownership ou de rewrite. Les types non connus gardent un fallback hex stable.
+
+
+## 8. Five-phase product roadmap and gating (2026-12-28)
+
+The canonical specification is `dumps-and-other-files/contexte/MASTER_SPEC_NFS13_ADDON_PLATFORM.md`.
+
+- **Phase 1 (current / immediate):** eliminate runtime donor dependency, define v2 package contract, keep HI/LO resource graphs distinct, prove ownership and identities, and integrate with an autonomous Package Registry / Resource Resolver.
+- **Phase 2 (blocked by Phase 1):** auto-port Forza Motorsport 2 and 4 via Blender Headless, extracting models, modular parts, HI/LO LODs, ConvexHull and physical data.
+- **Phase 3:** Garage restoration and ProStreet-style complete modular tuning, livery/DDS authoring, engine swaps, Grip/Drift tyres, specialization packs, exclusive kits and beta weapons.
+- **Phase 4:** career, SpeedPoints reputation/currency, Jackspot progression/extraction, impound, fallback car, HP/service stations, event loop and Most Wanted rivals.
+- **Phase 5 (optional):** native DirectX 11 visual enhancement hooks without ReShade.
+
+REPLACE → ADDON consumes the actual source vehicle as conversion input only; FROM SCRATCH consumes technical specs and imported assets. Neither output may rely on a native runtime donor. Do not start Phase 2 work before Phase 1 passes in-game without `donorVehicleId`.

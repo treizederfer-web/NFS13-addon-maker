@@ -344,3 +344,10 @@ No third-party source code or game assets are bundled in this repository. Supply
 6. Validate the generated ADDON in Solo Free Roam before treating it as supported.
 
 A successful BNDL read-back is a file-integrity check, not proof of in-game compatibility. This prototype has not yet been validated against every third-party REPLACE mod.
+
+
+## Long-term product specification
+
+The canonical NFS13 vehicle-platform goal and five-phase roadmap are maintained in [MASTER_SPEC_NFS13_ADDON_PLATFORM.md](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/MASTER_SPEC_NFS13_ADDON_PLATFORM.md).
+
+**Current priority: Phase 1 — fully donorless ADDON packages.** The Maker's REPLACE source vehicle is an input to conversion, not a native donor dependency at runtime. FROM SCRATCH has no source vehicle. Forza FM2/FM4 Blender Headless auto-port, Garage/ProStreet tuning, career/survival and optional DX11 polish are later phases gated behind Phase 1 validation.

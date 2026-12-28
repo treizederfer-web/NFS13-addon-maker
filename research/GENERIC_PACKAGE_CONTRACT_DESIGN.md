@@ -387,3 +387,22 @@ Implementation:
 - GitHub Actions run **52295091433**: success; **123 tests** executed.
 
 This changes diagnostics only. It does not change all-type traversal, type-specific parsers, runtime routing, ownership classification or retargeting. The next step is to use these labels in the v3 GT-R/Supra reports, then decode actual PC payload formats for the types that form vehicle-owned branches.
+
+
+## 20. Product roadmap alignment — five phases, Phase 1 is the active gate (2026-12-28)
+
+The canonical product roadmap is `dumps-and-other-files/contexte/MASTER_SPEC_NFS13_ADDON_PLATFORM.md`. This Maker design is scoped to the content/package compiler and Phase 1 prerequisites. The five phases are:
+
+1. **Phase 1 — donorless Package System (immediate):** v2 package contract without `donorVehicleId`; separate HI/LO graphs; generic resource identity/ownership/catalog; runtime Package Registry and Resource Resolver. Maker must emit only packages whose resource graph and dependency classification can be validated.
+2. **Phase 2 — Forza Motorsport 2/4 Auto-Port:** Blender Headless extraction of models, modular parts, HI/LO LODs, ConvexHull and physics. This starts only after donorless runtime validation.
+3. **Phase 3 — Garage / ProStreet builds:** modular body/aero and removed parts; stance; exhaust-to-sound; Shift 2 preset plus DDS vinyl editor; engine swap; Grip/Drift tyres; four specialization packs and body-kit unlocks; beta weapons.
+4. **Phase 4 — career/economy/survival:** split SpeedPoints reputation and spendable currency, reputation Jackspots/extraction, impound/fine, fallback vehicle and Underdog, dynamic HP, service stations, Takedown/Drift/Drag events and reworked Most Wanted rivals.
+5. **Phase 5 — optional visual polish:** native DX11 hooks for AO/filtering, without ReShade.
+
+### Phase 1 semantics: source vehicle is not a runtime donor
+
+For **REPLACE → ADDON**, the selected source car is the asset/input package being converted. Its HI/LO graph is read, classified, transformed and emitted. The output must then run without consulting that source car or any other native donor. `sourceVehicleId` is conversion metadata; it is not a runtime `donorVehicleId`.
+
+For **FROM SCRATCH**, there is no source vehicle or donor graph. All vehicle-owned resource nodes are constructed from schemas, technical data and imported assets.
+
+Do not disguise the current runtime donor by setting `donorVehicleId = sourceVehicleId`. Do not remove the field from the writer while the runtime still depends on it. The v2 writer/consumer change is a coordinated contract migration after the resource catalog and lookup context are validated.

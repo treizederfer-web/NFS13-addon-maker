@@ -159,3 +159,20 @@ Evidence from the archived Supra nested v3 + typed graph reports:
 - The current scalar UniqueId pass includes +213 within its +0x100 window. Thus the current code will update this object's own GameChangerID while leaving its ResourceID row unchanged.
 
 This is a confirmed distinction in the source logic and supplied Supra graph, not yet a proven runtime defect. The generic retargeter must decide this relationship by schema path, resource role, global import ownership and runtime semantics; it must not blindly force every own GameChangerID to follow the ResourceID map, nor blindly rewrite every UID by numeric proximity.
+
+
+## 8. Phase 1 product constraint — no native donor survives package publication
+
+The master roadmap is `dumps-and-other-files/contexte/MASTER_SPEC_NFS13_ADDON_PLATFORM.md`. Its Phase 1 is the immediate priority; the later Forza Auto-Port, Garage/ProStreet tuning, Career/Survival and optional DX11 polish phases are gated behind donorless runtime validation.
+
+For REPLACE → ADDON, the source vehicle is only the immutable conversion input. It supplies its own source HI/LO graphs and assets; it is not a vehicle the game may query later. For FROM SCRATCH there is no source vehicle at all. The output resource identity map must be complete enough that neither path needs an additional native donor.
+
+A generic identity transform must:
+- operate on separate HI and LO graphs while preserving stream and variant data;
+- retain full 64-bit ResourceIDs and handle duplicate ResourceIDs across streams without collapsing entries;
+- distinguish package-owned resource IDs, own GameChangerID fields, shared/global references and ordinary semantic UniqueIds;
+- map all discovered owned nodes rather than a fixed GT-R child list or a numeric `+0x100` window;
+- allocate collision-free IDs with an explicit old→new map and validate every rewritten import / own-identity field after independent reopen;
+- preserve shared IDs or clone/rewire only when a semantic ownership decision justifies it.
+
+The current +4..+8 physical child check, +0x100 range and +23 HandlingBehaviour fallback are historical profile assumptions. They are not acceptable as universal rules and must not be widened or deleted without replacing them with graph/schema discovery and tests.
