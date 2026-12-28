@@ -169,11 +169,18 @@ class PerformanceModelTests(unittest.TestCase):
         root_schema = TypeSchema(root_resource_id, SCHEMA_RACE_PHYSICAL, "RaceCarPhysicalDefinition", 7, 0x54, 2, 0, [
             field(physical_resource_id, HASH_PHYSICAL_DEFINITION, 4, 0x14, 0x01),
         ])
-        physical_schema = TypeSchema(physical_resource_id, 0x279E, "PhysicalDefinition", 7, 0x54, 2, 0, [
-            field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x09),
-            field(float_type, HASH_MAIN_RIGID_BODY_INDEX, 4, 0x48),
-            field(float_type, HASH_RIGID_BODIES_COUNT, 2, 0x4C),
-        ])
+        bodies_field = field(body_resource_id, HASH_RIGID_BODIES, 4, 0x40, 0x09)
+        bodies_field.count_pointer = 0x11C
+        bodies_field.owner_resource_id = physical_resource_id
+        bodies_field.table_entry_offset = 0x100
+        main_field = field(float_type, HASH_MAIN_RIGID_BODY_INDEX, 4, 0x48)
+        count_field = field(float_type, HASH_RIGID_BODIES_COUNT, 2, 0x4C)
+        count_field.owner_resource_id = physical_resource_id
+        count_field.table_entry_offset = 0x11C
+        physical_schema = TypeSchema(
+            physical_resource_id, 0x279E, "PhysicalDefinition", 7, 0x54, 2, 0,
+            [bodies_field, main_field, count_field], 0x100,
+        )
         body_schema = TypeSchema(body_resource_id, 0x27A0, "RigidBody", 7, 0xD4, 2, 0, [
             field(float_type, HASH_RIGID_BODY_MASS, 4, 0xA8),
         ])
