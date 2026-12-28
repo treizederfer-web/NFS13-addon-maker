@@ -350,7 +350,7 @@ def inspect_pair(
     )
 
     return {
-        "profile": "pc-retail-typed-resource-graph-inspection-v1",
+        "profile": "pc-retail-typed-resource-graph-inspection-v2",
         "source_vehicle_id": source_id,
         "read_only": True,
         "write_performed": False,
@@ -373,7 +373,7 @@ def main() -> int:
     parser.add_argument("--lo", required=True, help="Source PC LO BNDL")
     parser.add_argument("--source-vehicle-id", type=lambda value: int(value, 0), default=None)
     parser.add_argument("--max-nodes", type=int, default=2000)
-    parser.add_argument("--output", default="resource-graph-report.json")
+    parser.add_argument("--output", default="resource-graph-report-v2.json")
     args = parser.parse_args()
 
     try:
