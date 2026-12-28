@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 import re
 
+from .addon_project import load_existing_addon
 from .game_data import Manufacturer, custom_manufacturer_id, load_manufacturers
 from .destinations import resolve_output_directory, suggested_addon_folder_name
 
@@ -57,6 +58,7 @@ def main() -> int:
     work_queue: queue.Queue[tuple[str, object]] = queue.Queue()
     manufacturer_by_label: dict[str, Manufacturer] = {}
     native_manufacturer_ids: set[int] = set()
+    existing_project: dict[str, object] = {}
 
     outer = ttk.Frame(root, padding=12)
     outer.pack(fill="both", expand=True)
@@ -88,6 +90,12 @@ def main() -> int:
     bndl_types = [("Vehicle BNDL", "*.BNDL"), ("Tous les fichiers", "*.*")]
     add_path_row(source_box, 0, "HI BNDL", "hi", bndl_types)
     add_path_row(source_box, 1, "LO BNDL", "lo", bndl_types)
+    existing_addon_button = ttk.Button(
+        source_box,
+        text="Ouvrir un ADDON déjà généré…",
+        command=lambda: open_existing_addon(),
+    )
+    existing_addon_button.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     maker_source_box = ttk.LabelFrame(outer, text="Constructeurs du jeu de base", padding=10)
     maker_source_box.pack(fill="x", pady=(0, 8))
@@ -394,7 +402,121 @@ def main() -> int:
             raise ValueError("Charge la liste des constructeurs du jeu avant de générer l'ADDON.")
         return maker.manufacturer_id, None
 
+
+    def open_existing_addon() -> None:
+        folder = filedialog.askdirectory(title="Ouvrir un dossier ADDON déjà généré")
+        if not folder:
+            return
+        try:
+            project = load_existing_addon(folder)
+        except Exception as exc:
+            messagebox.showerror("ADDON invalide", str(exc))
+            return
+
+        manifest = project["manifest"]
+        existing_project.clear()
+        existing_project.update(project)
+        fields["hi"].set(str(project["hi_path"]))
+        fields["lo"].set(str(project["lo_path"]))
+        fields["vehicle_id"].set(str(project["vehicle_id"]))
+        fields["donor_id"].set(str(manifest.get("donorVehicleId", "")))
+        fields["model"].set(str(manifest.get("model", "")))
+        fields["description"].set(str(manifest.get("description", "")))
+        fields["year"].set(str(manifest.get("year", "")))
+        fields["output"].set(str(project["directory"]))
+        overwrite_existing_var.set(False)
+
+        if auto_install_var.get():
+            auto_install_var.set(False)
+            toggle_auto_install()
+
+        manufacturer_name = manifest.get("manufacturerName")
+        if manufacturer_name:
+            manufacturer_var.set(CUSTOM_OPTION)
+            fields["manufacturer_name"].set(str(manufacturer_name))
+        else:
+            manufacturer_id = manifest.get("manufacturerId")
+            native = next(
+                (maker for maker in manufacturer_by_label.values()
+                 if maker.manufacturer_id == manufacturer_id),
+                None,
+            )
+            if native:
+                manufacturer_var.set(native.label)
+                fields["manufacturer_name"].set("")
+            else:
+                manufacturer_var.set(CUSTOM_OPTION)
+                fields["manufacturer_name"].set("")
+
+        class_value = manifest.get("vehicleClass", "inherit")
+        vehicle_class_var.set(
+            next((label for label, value in VEHICLE_CLASS_OPTIONS.items() if value == class_value),
+                 "Hériter du donneur")
+        )
+
+        configuration = project["report"].get("vehicle_configuration_preview", {})
+        if isinstance(configuration, dict):
+            transmission_var.set(
+                next((label for label, value in TRANSMISSION_OPTIONS.items()
+                      if value == configuration.get("transmission")),
+                     "Propulsion (RWD)")
+            )
+            gear_count_var.set(str(configuration.get("gearCount", 6)))
+            tire_profile_var.set(
+                next((label for label, value in TIRE_PROFILE_OPTIONS.items()
+                      if value == configuration.get("tireProfile")),
+                     "Série / Sport")
+            )
+
+        performance_spec = project.get("performance_spec")
+        for key in (
+            "power_hp", "peak_torque_nm", "peak_torque_rpm", "peak_power_rpm",
+            "redline_rpm", "mass_kg", "top_speed_kmh",
+        ):
+            fields[key].set("" if not performance_spec else str(performance_spec[key]))
+
+        source_box.configure(text="ADDON existant ouvert — HI / LO")
+        update_button.configure(state="normal")
+        status.set(f"ADDON chargé : {manifest.get('model', 'véhicule')} — ID {project['vehicle_id']}.")
+        result.delete("1.0", "end")
+        result.insert("end", f"Dossier ADDON ouvert : {project['directory']}\n")
+        result.insert("end", "L'identité et addon.json seront conservés. Le bouton « Mettre à jour les stats » ne remplacera que HI, LO et conversion-report.json.\n")
+        if not performance_spec:
+            result.insert("end", "Aucune fiche technique précédente n'a été trouvée dans le rapport : renseigne les 7 champs avant la mise à jour.\n")
+
     def build_arguments(mode: str) -> list[str]:
+        if mode == "update-addon":
+            addon_dir = existing_project.get("directory")
+            if not addon_dir:
+                raise ValueError("Ouvre d'abord un dossier ADDON existant.")
+            args = [
+                "-m", "nfs13_addon_maker", "update-addon",
+                "--addon-dir", str(addon_dir),
+            ]
+            performance_fields = (
+                ("power_hp", "--power-hp"),
+                ("peak_torque_nm", "--peak-torque-nm"),
+                ("peak_torque_rpm", "--peak-torque-rpm"),
+                ("peak_power_rpm", "--peak-power-rpm"),
+                ("redline_rpm", "--redline-rpm"),
+                ("mass_kg", "--mass-kg"),
+                ("top_speed_kmh", "--top-speed-kmh"),
+            )
+            missing = [key for key, _ in performance_fields if not fields[key].get().strip()]
+            if missing:
+                raise ValueError(
+                    "Pour mettre à jour les performances, complète les 7 champs. "
+                    "Champs manquants : " + ", ".join(missing)
+                )
+            for key, option in performance_fields:
+                args += [option, fields[key].get().strip()]
+            return args
+
+        if mode == "convert" and existing_project.get("directory"):
+            raise ValueError(
+                "Un ADDON déjà généré est ouvert. Utilise « Mettre à jour les stats » ; "
+                "ne relance pas REPLACE → ADDON sur ses propres BNDL."
+            )
         hi = fields["hi"].get().strip()
         lo = fields["lo"].get().strip()
         if not Path(hi).is_file() or not Path(lo).is_file():
@@ -494,6 +616,19 @@ def main() -> int:
             messagebox.showerror("Paramètres invalides", str(exc))
             return
 
+        if mode == "update-addon":
+            confirmed = messagebox.askyesno(
+                "Confirmer la mise à jour des performances",
+                "Les performances custom vont être réécrites dans les BNDL HI et LO de cet ADDON.\n\n"
+                "Le vehicleId, addon.json, les assets et les autres fichiers resteront inchangés. "
+                "Les anciens HI/LO et le rapport sont conservés pour rollback si la publication échoue.\n\n"
+                f"Dossier : {existing_project.get('directory')}\n\nContinuer ?",
+                icon="warning",
+            )
+            if not confirmed:
+                status.set("Mise à jour annulée.")
+                return
+
         if mode == "convert" and "--overwrite" in command:
             output_index = command.index("--output")
             destination = Path(command[output_index + 1])
@@ -516,6 +651,7 @@ def main() -> int:
         status.set(
             "Inspection physique en lecture seule…" if mode == "inspect-performance"
             else "Aperçu en cours…" if mode == "plan"
+            else "Mise à jour des performances de l'ADDON…" if mode == "update-addon"
             else "Génération et vérification des BNDL…"
         )
         result.delete("1.0", "end")
@@ -568,6 +704,8 @@ def main() -> int:
                     if code == 0:
                         if mode in ("plan", "inspect-performance"):
                             status.set("Inspection terminée — aucun fichier écrit.")
+                        elif mode == "update-addon":
+                            status.set("Performances mises à jour — manifeste et assets préservés.")
                         else:
                             status.set("ADDON généré et vérifié.")
                     else:
@@ -594,10 +732,20 @@ def main() -> int:
     plan_button = ttk.Button(action_row, text="1. Analyser / Dry-run", command=lambda: run_command("plan"))
     plan_button.pack(side="left", padx=(0, 8))
     convert_button = ttk.Button(action_row, text="2. Générer l'ADDON", command=lambda: run_command("convert"))
-    convert_button.pack(side="left")
-    buttons.extend([inspect_button, plan_button, convert_button, load_makers_button, browse_game_button])
+    convert_button.pack(side="left", padx=(0, 8))
+    update_button = ttk.Button(
+        action_row,
+        text="3. Mettre à jour les stats",
+        command=lambda: run_command("update-addon"),
+        state="disabled",
+    )
+    update_button.pack(side="left")
+    buttons.extend([
+        inspect_button, plan_button, convert_button, update_button,
+        load_makers_button, browse_game_button, existing_addon_button,
+    ])
 
-    result.insert("end", "Sélectionne les BNDL HI/LO du mod REPLACE, charge les marques depuis le dossier du jeu, puis saisis le nouvel ID et le modèle.\n")
+    result.insert("end", "Sélectionne des BNDL HI/LO REPLACE pour une nouvelle conversion, ou ouvre un ADDON déjà généré pour modifier rapidement sa fiche technique.\n")
     result.insert("end", "Donneur vide = ID du véhicule REPLACE détecté automatiquement.\n")
     result.insert("end", "Fiche technique complète + Dry-run = aperçu mathématique de la courbe Hermite et diagnostic de compatibilité physique.\n")
     result.insert("end", "Générer l'ADDON = écrit les performances custom dans HI/LO seulement si l'inspecteur résout tous les champs requis dans les deux variantes.\n")
