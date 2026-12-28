@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0a4 — Vehicle configuration preview
+- Added donor-inherited ADDON category selection and explicit Exotic/Sports/Muscle/Race/SUV/Everyday overrides.
+- Added preview-only transmission, gear-count (4–8) and tyre/grip-profile selections.
+- Stored the selections in addon.json and dry-run/conversion JSON reports as metadata only; the manifest marks technical settings as preview-only and not applied to BNDL.
+- Expanded validation and unit tests for the new configuration model and manifest metadata.
+- Widened the Destination label so “Dossier ADDON” is fully visible.
+
 ## 0.2.0a3 — Genesys inherited-field resolution
 - Resolve duplicate inherited member hashes by preferring the most-derived schema declaration.
 - Preserve duplicate declarations within a single schema so malformed type layouts still fail visibly.
