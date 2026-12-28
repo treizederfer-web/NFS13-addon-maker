@@ -41,6 +41,8 @@ class FieldSchema:
     alignment: int
     flags: int
     index: int
+    owner_resource_id: int = 0
+    table_entry_offset: int = 0
 
     @property
     def value_type_slots(self) -> tuple[int, int, int, int]:
@@ -84,6 +86,7 @@ class TypeSchema:
     alignment_log2: int
     base_type_id: int
     fields: list[FieldSchema] = field(default_factory=list)
+    field_table_offset: int = 0
 
 
 class TypeDatabase:
@@ -153,6 +156,8 @@ class TypeDatabase:
                     alignment=alignment,
                     flags=flags,
                     index=index,
+                    owner_resource_id=resource.resource_id,
+                    table_entry_offset=offset,
                 ))
         return TypeSchema(
             resource_id=resource.resource_id,
@@ -163,6 +168,7 @@ class TypeDatabase:
             alignment_log2=alignment_log2,
             base_type_id=base_type_id,
             fields=fields,
+            field_table_offset=fields_offset,
         )
 
     def for_resource(self, resource_id: int) -> TypeSchema | None:
@@ -170,6 +176,45 @@ class TypeDatabase:
 
     def by_schema_id(self, schema_id: int) -> TypeSchema | None:
         return self.schemas_by_schema_id.get(schema_id)
+
+    def resolve_array_count_field(self, schema: TypeSchema, array_field: FieldSchema) -> FieldSchema:
+        """Resolve the Genesys array-count property pointer to its actual field.
+
+        mpArrayCountPropertyPtr points at a property record in the owning
+        GenesysType field table. Resolve it by table entry address, not by
+        guessing an adjacent field or by matching a display name.
+        """
+        owner = self.for_resource(array_field.owner_resource_id) if array_field.owner_resource_id else schema
+        if owner is None:
+            raise BundleError(
+                f"array field {array_field.name_hash:#010x}: owning GenesysType "
+                f"{array_field.owner_resource_id:#018x} is missing"
+            )
+        pointer = array_field.count_pointer
+        if pointer == 0:
+            raise BundleError(
+                f"array field {array_field.name_hash:#010x}: Genesys count-property pointer is null"
+            )
+        delta = pointer - owner.field_table_offset
+        if delta < 0 or delta % 0x1C:
+            raise BundleError(
+                f"array field {array_field.name_hash:#010x}: count-property pointer "
+                f"{pointer:#x} does not identify a 0x1C-byte field-table entry "
+                f"(table starts {owner.field_table_offset:#x})"
+            )
+        index = delta // 0x1C
+        if index >= len(owner.fields):
+            raise BundleError(
+                f"array field {array_field.name_hash:#010x}: count-property index "
+                f"{index} is outside owning schema field count {len(owner.fields)}"
+            )
+        linked = owner.fields[index]
+        if linked.table_entry_offset != pointer:
+            raise BundleError(
+                f"array field {array_field.name_hash:#010x}: count-property pointer "
+                f"resolved inconsistently (expected {pointer:#x}, found {linked.table_entry_offset:#x})"
+            )
+        return linked
 
     def all_fields(self, schema: TypeSchema) -> list[FieldSchema]:
         """Return inherited fields with derived declarations shadowing base members.
