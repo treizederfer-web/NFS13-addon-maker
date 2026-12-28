@@ -12,7 +12,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from inspect_bndl_import_graph import _read_bundle_header_and_table
+try:
+    from .inspect_bndl_import_graph import _read_bundle_header_and_table
+except ImportError:  # Running the research script directly from its folder.
+    from inspect_bndl_import_graph import _read_bundle_header_and_table
 
 
 def parse_uint32(value: str, label: str) -> int:
