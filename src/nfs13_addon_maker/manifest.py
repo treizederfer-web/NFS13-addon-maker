@@ -43,8 +43,9 @@ def build_addon_manifest(
         manifest["year"] = year
     if vehicle_configuration is not None:
         vehicle_configuration.validate()
+        # Only the identity category belongs in addon.json. Drivetrain/gearing/tyres
+        # stay in the JSON report until a validated BNDL writer can apply them.
         manifest["vehicleClass"] = vehicle_configuration.vehicle_class
-        manifest["technicalProfile"] = vehicle_configuration.to_manifest_profile()
     return manifest
 
 
