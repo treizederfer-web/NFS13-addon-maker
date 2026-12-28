@@ -92,6 +92,122 @@ def _resolve_count(
     return count
 
 
+def _read_unique_id_values(
+    *,
+    data: bytes,
+    imports_by_offset: dict[int, int],
+    parent_schema: TypeSchema,
+    parent_base: int,
+    field,
+    type_db: TypeDatabase,
+    endian: str,
+    label: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Read scalar or schema-counted arrays of 32-bit UniqueId values.
+
+    Only inline scalars, inline arrays, and pointer-to-inline-arrays are
+    supported. Pointer-to-pointer and OFFSET forms remain fail-closed.
+    """
+    position = parent_base + field.offset
+    ops = field.storage_ops
+    external: list[dict[str, Any]] = []
+    issues: list[str] = []
+
+    if field.size != 4:
+        return [], external, [
+            f"{label}: UniqueId element size {field.size:#x} is not 4 bytes"
+        ]
+
+    if field.offset < 0 or field.offset + 4 > parent_schema.size:
+        return [], external, [
+            f"{label}: UniqueId storage slot [{field.offset:#x}, "
+            f"{field.offset + 4:#x}) is outside parent schema "
+            f"({parent_schema.size:#x})"
+        ]
+
+    if ops == ():
+        try:
+            value = _read_uint(data, position, 4, endian, label)
+        except BundleError as exc:
+            return [], external, [str(exc)]
+        return [{
+            "value": value,
+            "absolute_offset": position,
+            "array_index": None,
+            "array_count": None,
+            "storage_path": field.storage_path,
+        }], external, issues
+
+    if ops not in (
+        (VALUE_TYPE_ARRAY,),
+        (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY),
+    ):
+        return [], external, [
+            f"{label}: unsupported UniqueId storage path {field.storage_path}"
+        ]
+
+    count = _resolve_count(
+        type_db, parent_schema, field, data, parent_base, endian, label
+    )
+    if count == 0:
+        return [], external, issues
+
+    if ops == (VALUE_TYPE_POINTER, VALUE_TYPE_ARRAY):
+        imported_id = imports_by_offset.get(position)
+        if imported_id is not None:
+            external.append({
+                "offset": f"0x{position:X}",
+                "resource_id": f"0x{imported_id:016X}",
+                "storage_path": field.storage_path,
+                "array_count": count,
+            })
+            return [], external, issues
+        try:
+            array_base = _read_uint(
+                data, position, 4, endian, label + " array pointer"
+            )
+        except BundleError as exc:
+            return [], external, [str(exc)]
+        if array_base == 0:
+            return [], external, [
+                f"{label}: array count is {count}, but pointer is null"
+            ]
+    else:
+        array_base = position
+        if field.offset + count * 4 > parent_schema.size:
+            return [], external, [
+                f"{label}: inline UniqueId array "
+                f"[{field.offset:#x}, {field.offset + count * 4:#x}) "
+                f"extends beyond parent schema ({parent_schema.size:#x})"
+            ]
+
+    array_end = array_base + count * 4
+    if array_base < 0 or array_end > len(data):
+        return [], external, [
+            f"{label}: UniqueId array [{array_base:#x}, {array_end:#x}) "
+            f"extends beyond chunk 0 ({len(data):#x})"
+        ]
+
+    values: list[dict[str, Any]] = []
+    for index in range(count):
+        element_offset = array_base + index * 4
+        try:
+            value = _read_uint(
+                data, element_offset, 4, endian, f"{label}[{index}]"
+            )
+        except BundleError as exc:
+            issues.append(str(exc))
+            continue
+        values.append({
+            "value": value,
+            "absolute_offset": element_offset,
+            "array_index": index,
+            "array_count": count,
+            "storage_path": field.storage_path,
+        })
+    return values, external, issues
+
+
 def _nested_bases(
     *,
     data: bytes,
@@ -262,40 +378,51 @@ def _walk_embedded_schema(
         )
 
         if field.type_id == UNIQUE_ID_TYPE:
-            if field.storage_ops or field.size != 4:
+            values, external, issues = _read_unique_id_values(
+                data=data,
+                imports_by_offset=imports_by_offset,
+                parent_schema=schema,
+                parent_base=base,
+                field=field,
+                type_db=type_db,
+                endian=endian,
+                label=field_label,
+            )
+            for item in external:
+                external_members.append({
+                    "owner_schema_path": path,
+                    "field_path": field_label,
+                    **item,
+                })
+            for issue in issues:
                 unsupported_members.append({
                     "path": field_label,
                     "schema": _schema_name(schema),
                     "absolute_offset": f"0x{absolute:X}",
-                    "reason": (
-                        "UniqueId is not an inline 32-bit scalar "
-                        f"(size={field.size:#x}, storage={field.storage_path})"
+                    "reason": issue,
+                })
+            for item in values:
+                value = item["value"]
+                array_index = item["array_index"]
+                unique_ids.append({
+                    "schema_path": path,
+                    "schema": _schema_name(schema),
+                    "schema_id": f"0x{schema.schema_id:08X}",
+                    "field_index": field.index,
+                    "field_hash": f"0x{field.name_hash:08X}",
+                    "schema_field_offset": f"0x{field.offset:X}",
+                    "absolute_chunk_offset": f"0x{item['absolute_offset']:X}",
+                    "storage_path": item["storage_path"],
+                    "array_index": array_index,
+                    "array_count": item["array_count"],
+                    "value": value,
+                    "resource_low32": resource.resource_id & 0xFFFFFFFF,
+                    "is_resource_own_id": (
+                        value == (resource.resource_id & 0xFFFFFFFF)
+                        and depth == 0
+                        and array_index is None
                     ),
                 })
-                continue
-            try:
-                value = _read_uint(data, absolute, 4, endian, field_label)
-            except BundleError as exc:
-                unsupported_members.append({
-                    "path": field_label,
-                    "schema": _schema_name(schema),
-                    "absolute_offset": f"0x{absolute:X}",
-                    "reason": str(exc),
-                })
-                continue
-            unique_ids.append({
-                "schema_path": path,
-                "schema": _schema_name(schema),
-                "schema_id": f"0x{schema.schema_id:08X}",
-                "field_index": field.index,
-                "field_hash": f"0x{field.name_hash:08X}",
-                "schema_field_offset": f"0x{field.offset:X}",
-                "absolute_chunk_offset": f"0x{absolute:X}",
-                "value": value,
-                "resource_low32": resource.resource_id & 0xFFFFFFFF,
-                "is_resource_own_id": value == (resource.resource_id & 0xFFFFFFFF)
-                and depth == 0,
-            })
             continue
 
         child_schema = type_db.for_resource(field.type_id) if field.type_id else None
@@ -493,6 +620,16 @@ def _inspect_variant(
                 1 for item in all_unique_ids
                 if len(item["schema_path"]) > 1 and not item["matches_graph_resource_low32"]
             ),
+            "unique_id_array_element_instances": sum(
+                1 for item in all_unique_ids if item["array_index"] is not None
+            ),
+            "embedded_unique_id_array_element_instances": sum(
+                1 for item in all_unique_ids
+                if len(item["schema_path"]) > 1 and item["array_index"] is not None
+            ),
+            "unique_id_scalar_field_instances": sum(
+                1 for item in all_unique_ids if item["array_index"] is None
+            ),
             "external_nested_members": total_external,
             "unsupported_nested_members": total_unsupported,
             "objects_with_unsupported_nested_members": sum(
@@ -515,10 +652,13 @@ def _compare(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
                 tuple(item["schema_path"]),
                 item["field_index"],
                 item["field_hash"],
+                item.get("array_index"),
             )
             result[key] = {
                 "value": item["value"],
                 "absolute_chunk_offset": item["absolute_chunk_offset"],
+                "storage_path": item.get("storage_path"),
+                "array_count": item.get("array_count"),
             }
         return result
 
@@ -532,6 +672,7 @@ def _compare(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
             "schema_path": list(key[2]),
             "field_index": key[3],
             "field_hash": key[4],
+            "array_index": key[5],
             "hi_value": hi_fields.get(key, {}).get("value"),
             "lo_value": lo_fields.get(key, {}).get("value"),
             "hi_offset": hi_fields.get(key, {}).get("absolute_chunk_offset"),
@@ -563,15 +704,16 @@ def inspect_pair(
     hi_report = _inspect_variant("HI", hi, type_db, source_id)
     lo_report = _inspect_variant("LO", lo, type_db, source_id)
     return {
-        "profile": "pc-retail-nested-unique-id-inspection-v1",
+        "profile": "pc-retail-nested-unique-id-inspection-v2",
         "source_vehicle_id": source_id,
         "read_only": True,
         "write_performed": False,
         "warning": (
-            "This tool only reads schema-typed inline/pointer/array nested structs. "
-            "Unsupported storage paths and import-backed nested members are reported "
-            "rather than guessed. Matching GameChangerID values are evidence, not "
-            "automatic authorization to rewrite them."
+            "This tool only reads schema-typed inline/pointer/array nested structs "
+            "and 32-bit UniqueId scalar/array values. UniqueId arrays are read only "
+            "when the schema count, pointer slot, and chunk bounds validate. Other "
+            "storage paths and import-backed arrays are reported rather than guessed. "
+            "Matching values are evidence, not automatic authorization to rewrite them."
         ),
         "variants": {"HI": hi_report, "LO": lo_report},
         "hi_lo_comparison": _compare(hi_report, lo_report),
