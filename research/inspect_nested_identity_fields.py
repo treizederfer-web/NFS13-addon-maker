@@ -104,7 +104,7 @@ def _nested_bases(
     type_db: TypeDatabase,
     endian: str,
     label: str,
-) -> tuple[list[int], list[dict[str, Any]], list[str]]:
+) -> tuple[list[tuple[int, int | None]], list[dict[str, Any]], list[str]]:
     """Resolve embedded child-struct bases, refusing external/unknown layouts."""
     position = parent_base + field.offset
     ops = field.storage_ops
@@ -121,7 +121,7 @@ def _nested_bases(
             ]
         if position < 0 or position + child_schema.size > len(data):
             return [], external, [f"{label}: inline child extends beyond chunk 0"]
-        return [position], external, issues
+        return [(position, None)], external, issues
 
     if ops == (VALUE_TYPE_POINTER,):
         imported_id = imports_by_offset.get(position)
@@ -143,7 +143,7 @@ def _nested_bases(
                 f"{label}: child [{child_base:#x}, {child_base + child_schema.size:#x}) "
                 "extends beyond chunk 0"
             ]
-        return [child_base], external, issues
+        return [(child_base, None)], external, issues
 
     if ops in (
         (VALUE_TYPE_ARRAY,),
@@ -185,7 +185,7 @@ def _nested_bases(
                 f"{label}: array [{array_base:#x}, {array_end:#x}) extends beyond chunk 0"
             ]
 
-        bases: list[int] = []
+        bases: list[tuple[int, int | None]] = []
         for index in range(count):
             entry = array_base + index * stride
             if pointer_elements:
@@ -211,7 +211,7 @@ def _nested_bases(
                     f"{child_base + child_schema.size:#x}) extends beyond chunk 0"
                 )
                 continue
-            bases.append(child_base)
+            bases.append((child_base, index))
         return bases, external, issues
 
     return [], external, [
@@ -328,11 +328,10 @@ def _walk_embedded_schema(
                 "target_schema": child_path_name,
                 "reason": issue,
             })
-        for index, child_base in enumerate(child_bases):
-            indexed_path = (
-                f"{child_path_name}[{index}]"
-                if len(child_bases) > 1 else child_path_name
-            )
+        for child_base, array_index in child_bases:
+            indexed_path = f"field_{field.name_hash:08X}:{child_path_name}"
+            if array_index is not None:
+                indexed_path += f"[{array_index}]"
             _walk_embedded_schema(
                 resource=resource,
                 type_db=type_db,
