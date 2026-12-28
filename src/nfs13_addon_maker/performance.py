@@ -1,9 +1,10 @@
-"""Single-source technical-spec model and read-only MW2012 physics inspection.
+"""Single-source technical specification, dynamic Genesys layout inspection and writer.
 
-The calculator can preview a three-knot Hermite torque curve. The BNDL probe
-reports the exact donor layout without writing it. Physics serialization is
-intentionally gated until inline Point2DWithTangents storage is fully verified
-against the retail resource bytes and in-game measurements.
+The inspector resolves the writable fields independently from each HI/LO BNDL.
+The writer uses only those per-file schema-derived offsets and refuses layouts
+with unknown, overlapping, or inconsistent fields. It contains no vehicle-ID,
+donor-hash, or per-car offset fingerprint. In-game calibration remains a
+separate validation step from structural and byte-level read-back.
 """
 from __future__ import annotations
 
@@ -170,10 +171,10 @@ def _solve_2x2(a: float, b: float, c: float, d: float, e: float, f: float) -> tu
 
 
 def build_torque_knots(spec: VehiclePerformanceSpec) -> tuple[TorqueKnot, TorqueKnot, TorqueKnot]:
-    """Fit a preview curve to a single technical specification.
+    """Fit the three-knot Hermite curve shared by preview and dynamic writer.
 
-    This is a mathematical preview, not yet the byte-accurate BNDL writer. The
-    low-RPM torque point is a clearly declared modelling assumption.
+    The low-RPM torque point is a documented modelling assumption (70% of peak
+    torque); it is not an OEM fact unless the user supplies a richer curve.
     """
     spec.validate()
     x0 = max(650, min(1000, int(spec.peak_torque_rpm * 0.55)))
@@ -430,7 +431,7 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
 
 
 def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | None = None) -> dict[str, Any]:
-    """Read-only probe for ambiguous inline torque-point storage and physical roots."""
+    """Read-only Genesys schema walk that returns independent HI/LO write offsets."""
     from .retarget import _identify_bundle, detect_source_vehicle_id
 
     bundles = [hi, lo]
@@ -1017,6 +1018,15 @@ def write_custom_performance(
         "mode_independent": True,
         "specification": spec.to_dict(),
         "target_top_speed_mph": target_mph,
+        "assumptions": [
+            "The engine map uses the shared three-knot Hermite model; low-RPM torque is provisionally 70% of peak torque.",
+            "The donor torque-point count is preserved; additional points are sampled from the same generated Hermite curve.",
+            "Each existing rigid-body mass is scaled proportionally so the total equals the requested curb mass; donor mass distribution is preserved.",
+            "Both detected aerodynamic speed scalars are scaled by the ratio of target speed to donor DesignTopSpeed.",
+            "Every detected Gearbox.Differential scalar is scaled inversely by the same speed ratio; this is a donor-ratio-preserving estimate, not a full drivetrain simulation.",
+            "Gear count, shift thresholds, transmission topology, tyre grip, downforce, 0-100 and Rollout are not changed by this writer.",
+            "Only Genesys schema-resolved fields are modified; no per-vehicle fingerprint or fixed donor offset is required.",
+        ],
         "variants": expected_variants,
         "write_performed": True,
     }
