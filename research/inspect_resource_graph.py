@@ -273,28 +273,42 @@ def _inspect_variant(
 def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
     hi_ids = {node["resource_id"] for node in hi["nodes"]}
     lo_ids = {node["resource_id"] for node in lo["nodes"]}
-    def edge_key(edge: dict[str, Any]) -> tuple:
+
+    hi_roots = {root["label"]: root["resource_id"] for root in hi["roots"]}
+    lo_roots = {root["label"]: root["resource_id"] for root in lo["roots"]}
+    hi_to_lo_root_ids: dict[str, str] = {}
+    paired_root_identities = []
+    for label in sorted(set(hi_roots) & set(lo_roots)):
+        hi_root_id = hi_roots[label]
+        lo_root_id = lo_roots[label]
+        if hi_root_id != lo_root_id:
+            hi_to_lo_root_ids[hi_root_id] = lo_root_id
+            paired_root_identities.append({
+                "label": label,
+                "HI_resource_id": hi_root_id,
+                "LO_resource_id": lo_root_id,
+            })
+
+    def normalize_resource_id(resource_id: str, mapping: dict[str, str]) -> str:
+        return mapping.get(resource_id, resource_id)
+
+    def edge_key(edge: dict[str, Any], resource_id_map: dict[str, str] | None = None) -> tuple:
+        resource_id_map = resource_id_map or {}
         target_signature = tuple(sorted(
             (target["type_id"], target["stream"])
             for target in edge["targets"]
         ))
         return (
-            edge["owner_resource_id"],
+            normalize_resource_id(edge["owner_resource_id"], resource_id_map),
             edge["owner_stream"],
             edge["offset"],
-            edge["resource_id"],
+            normalize_resource_id(edge["resource_id"], resource_id_map),
             edge["edge_kind"],
             target_signature,
         )
 
-    hi_edges = {edge_key(edge) for edge in hi["edges"]}
-    lo_edges = {edge_key(edge) for edge in lo["edges"]}
-    return {
-        "same_resource_id_set": hi_ids == lo_ids,
-        "hi_only_resource_ids": sorted(hi_ids - lo_ids),
-        "lo_only_resource_ids": sorted(lo_ids - hi_ids),
-        "same_data_edge_set": hi_edges == lo_edges,
-        "hi_only_edges": [
+    def edge_rows(edge_keys: set[tuple]) -> list[dict[str, Any]]:
+        return [
             {
                 "owner_resource_id": owner,
                 "owner_stream": owner_stream,
@@ -304,20 +318,35 @@ def _compare_variants(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
                 "target_signature": target_signature,
             }
             for owner, owner_stream, offset, target, kind, target_signature
-            in sorted(hi_edges - lo_edges)
-        ],
-        "lo_only_edges": [
-            {
-                "owner_resource_id": owner,
-                "offset": offset,
-                "resource_id": target,
-                "edge_kind": kind,
-            }
-            for owner, owner_stream, offset, target, kind, target_signature
-            in sorted(lo_edges - hi_edges)
-        ],
+            in sorted(edge_keys)
+        ]
+
+    hi_edges = {edge_key(edge) for edge in hi["edges"]}
+    lo_edges = {edge_key(edge) for edge in lo["edges"]}
+    hi_ids_normalized = {
+        normalize_resource_id(resource_id, hi_to_lo_root_ids)
+        for resource_id in hi_ids
+    }
+    hi_edges_normalized = {
+        edge_key(edge, hi_to_lo_root_ids)
+        for edge in hi["edges"]
     }
 
+    return {
+        "paired_root_identities": paired_root_identities,
+        "same_resource_id_set": hi_ids == lo_ids,
+        "hi_only_resource_ids": sorted(hi_ids - lo_ids),
+        "lo_only_resource_ids": sorted(lo_ids - hi_ids),
+        "same_data_edge_set": hi_edges == lo_edges,
+        "hi_only_edges": edge_rows(hi_edges - lo_edges),
+        "lo_only_edges": edge_rows(lo_edges - hi_edges),
+        "same_resource_id_set_after_root_normalization": hi_ids_normalized == lo_ids,
+        "hi_only_resource_ids_after_root_normalization": sorted(hi_ids_normalized - lo_ids),
+        "lo_only_resource_ids_after_root_normalization": sorted(lo_ids - hi_ids_normalized),
+        "same_data_edge_set_after_root_normalization": hi_edges_normalized == lo_edges,
+        "hi_only_edges_after_root_normalization": edge_rows(hi_edges_normalized - lo_edges),
+        "lo_only_edges_after_root_normalization": edge_rows(lo_edges - hi_edges_normalized),
+    }
 
 def inspect_pair(
     hi: Bundle,
