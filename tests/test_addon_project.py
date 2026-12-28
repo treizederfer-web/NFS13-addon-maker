@@ -5,6 +5,7 @@ from pathlib import Path
 
 from nfs13_addon_maker.addon_project import load_existing_addon
 from nfs13_addon_maker.bndl import BundleError
+from nfs13_addon_maker.cli import build_parser, _publish_existing_addon_update
 
 
 SPEC = {
@@ -71,6 +72,72 @@ class ExistingAddonProjectTests(unittest.TestCase):
             (addon / "addon.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(BundleError, "invalid vehicleId"):
                 load_existing_addon(addon)
+
+
+    def test_update_addon_command_is_exposed_with_all_seven_spec_fields(self):
+        args = build_parser().parse_args([
+            "update-addon", "--addon-dir", "ADDON_TEST",
+            "--power-hp", "405", "--peak-torque-nm", "475",
+            "--peak-torque-rpm", "4000", "--peak-power-rpm", "6400",
+            "--redline-rpm", "7000", "--mass-kg", "1740",
+            "--top-speed-kmh", "270",
+        ])
+        self.assertEqual(args.command, "update-addon")
+        self.assertEqual(args.func.__name__, "cmd_update_addon")
+        self.assertEqual(args.peak_torque_rpm, 4000)
+        self.assertEqual(args.mass_kg, 1740.0)
+
+    def test_update_publication_preserves_manifest_and_unrelated_assets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "ADDON_TEST"
+            root.mkdir()
+            (root / "addon.json").write_text('{"vehicleId":2000000100}', encoding="utf-8")
+            (root / "VEH_2000000100_HI.BNDL").write_bytes(b"old HI")
+            (root / "VEH_2000000100_LO.BNDL").write_bytes(b"old LO")
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "custom_texture.bin").write_bytes(b"keep this")
+            report = root / "conversion-report.json"
+            report.write_text('{"old":true}', encoding="utf-8")
+
+            stage = root / ".stage"
+            stage.mkdir()
+            (stage / "VEH_2000000100_HI.BNDL").write_bytes(b"new HI")
+            (stage / "VEH_2000000100_LO.BNDL").write_bytes(b"new LO")
+            (stage / "conversion-report.json").write_text('{"updated":true}', encoding="utf-8")
+
+            _publish_existing_addon_update(
+                stage, root,
+                ("VEH_2000000100_HI.BNDL", "VEH_2000000100_LO.BNDL", "conversion-report.json"),
+            )
+
+            self.assertEqual((root / "addon.json").read_text(encoding="utf-8"), '{"vehicleId":2000000100}')
+            self.assertEqual((root / "VEH_2000000100_HI.BNDL").read_bytes(), b"new HI")
+            self.assertEqual((root / "VEH_2000000100_LO.BNDL").read_bytes(), b"new LO")
+            self.assertEqual(report.read_text(encoding="utf-8"), '{"updated":true}')
+            self.assertEqual((assets / "custom_texture.bin").read_bytes(), b"keep this")
+            self.assertFalse(stage.exists())
+
+    def test_update_publication_rolls_back_both_bundles_if_staging_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "ADDON_TEST"
+            root.mkdir()
+            hi_name = "VEH_2000000100_HI.BNDL"
+            lo_name = "VEH_2000000100_LO.BNDL"
+            (root / hi_name).write_bytes(b"old HI")
+            (root / lo_name).write_bytes(b"old LO")
+            stage = root / ".stage"
+            stage.mkdir()
+            (stage / hi_name).write_bytes(b"new HI")
+            # Deliberately omit the staged LO bundle to force failure after HI
+            # has been moved into place.
+
+            with self.assertRaisesRegex(BundleError, "staged ADDON update is missing"):
+                _publish_existing_addon_update(stage, root, (hi_name, lo_name))
+
+            self.assertEqual((root / hi_name).read_bytes(), b"old HI")
+            self.assertEqual((root / lo_name).read_bytes(), b"old LO")
+            self.assertFalse(stage.exists())
 
     def test_load_rejects_symlinked_bundle(self):
         with tempfile.TemporaryDirectory() as temp:
