@@ -68,7 +68,7 @@ class VehicleConfigurationSpec:
         if self.tire_profile not in TIRE_PROFILE_VALUES:
             raise ValueError(f"tire_profile must be one of: {', '.join(TIRE_PROFILE_VALUES)}")
 
-    def to_manifest_profile(self) -> dict[str, Any]:
+    def to_preview_profile(self) -> dict[str, Any]:
         self.validate()
         return {
             "transmission": self.transmission,
@@ -83,7 +83,7 @@ class VehicleConfigurationSpec:
         return {
             "vehicleClass": self.vehicle_class,
             "categoryInheritsDonor": self.vehicle_class == "inherit",
-            **self.to_manifest_profile(),
+            **self.to_preview_profile(),
             "status": "PREVIEW_ONLY_NOT_WRITTEN_TO_BNDL",
         }
 
