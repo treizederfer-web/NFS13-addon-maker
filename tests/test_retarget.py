@@ -380,6 +380,7 @@ class TypedResourceGraphWalkTests(unittest.TestCase):
             bundle.resources.extend((hull, nested_graphics))
 
         report = inspect_pair(hi, lo, SOURCE_ID)
+        self.assertEqual(report["profile"], "pc-retail-typed-resource-graph-inspection-v2")
         hi_nodes = {
             int(node["resource_id"], 16)
             for node in report["variants"]["HI"]["nodes"]
