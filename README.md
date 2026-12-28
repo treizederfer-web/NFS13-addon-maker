@@ -1,6 +1,6 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a5 — safe ADDON folder updates**
+**Version 0.2.0a6 — schema-driven dynamic physics writer**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
@@ -19,19 +19,22 @@ This first release is intentionally conservative. It implements the *identity-re
 - Offers a `Custom` manufacturer choice for brands not present in the base game; its private ID is generated consistently from the normalized brand name.
 - Writes a JSON conversion report with the remap table, GameChangerID updates, resource counts, output sizes and SHA-256 hashes.
 - Reopens each written BNDL and verifies resource rows, decompressed chunks and import tables.
-- Adds a single-source technical specification preview (power, torque, RPM, redline, mass, target speed) with a constrained three-knot Hermite torque-curve calculation.
-- Adds `inspect-performance`, a read-only schema-driven probe for torque-point raw bytes, gearbox final-drive values, aerodynamic speed scalars and rigid-body masses in both HI and LO.
+- Adds a single-source technical specification (power, torque, RPM, redline, mass, target speed) and a three-knot Hermite curve generator.
+- Adds `inspect-performance`, a read-only Genesys schema walk that resolves the inline `Point2D.XY` child offsets for TangentIn/TangentOut separately in HI and LO, plus power-curve scalars, gearbox final drives, aerodynamic speed fields and each rigid-body mass offset.
+- Adds a schema-driven writer with no vehicle ID, donor hash or per-car offset fingerprint. It writes the torque curve and nested tangents, scales the donor's rigid-body mass distribution to the requested total, scales both discovered aero speed values and inversely scales each discovered gearbox final drive.
+- The converter reopens both generated BNDLs and re-inspects the physics. It verifies the curve points/tangents, scalar values, individual masses and total mass, aero speed fields and every gearbox final drive before publishing the ADDON folder.
 - Adds an ADDON category selector (inherit donor by default) and preview metadata for transmission, forward-gear count and tyre/grip profile. The category is stored in `addon.json`; transmission, gear count and tyre profile appear only in the dry-run/conversion report. None of these settings are applied to the BNDL or consumed by the current NFS13Fix runtime.
-- The GUI adds **Inspecter le layout physique** and keeps custom performance input restricted to dry-run preview until the inline point layout is validated.
+- The GUI adds **Inspecter le layout physique** and routes a complete custom technical sheet from **2. Générer l'ADDON** into the dynamic HI/LO writer. Writing is enabled only when the inspector resolves every required field unambiguously in both variants.
 
 Unknown resources, meshes, Renderables, Model keys, materials and texture keys are preserved. This release does **not** indiscriminately retarget every resource whose ID happens to be near the replaced vehicle ID.
 
 ## What it does not do yet
 
-- The generic Addon Maker converter does not yet integrate the custom-physics writer. A separate V4.0.3 writer was validated on a strict GT-R Egoist / U9X donor profile; it checks that donor's curve, gearboxes, masses and HI/LO HandlingBehaviour copies and must not be generalized to another donor without new evidence.
-- The technical-specification screen currently calculates a **preview only**. The generic converter does not write the previewed torque curve, Hermite tangents, mass, gearbox, tyres, or aero values into BNDLs. The selected category is stored as identity metadata in `addon.json`. Transmission, gear count and tyre/grip family are report-only preview data marked `application: preview_only` and `bndlApplied: false`; they are not persisted to the manifest and do not alter donor physics.
-- `inspect-performance` reports the actual selected donor layout in HI/LO, including raw inline tangent bytes and candidate float-pair interpretations. Use it to establish a separate, fail-closed profile for each supported donor before enabling generic writes.
-- Custom-performance values are deliberately refused by `convert` for now; use `plan` to preview them. Standard REPLACE → ADDON conversion without a custom-performance sheet remains available.
+- The dynamic physics writer has no donor fingerprint and does not contain GT-R-specific offsets. It works when the actual HI and LO schemas expose all required fields in supported forms. An unknown, pointer-based, overlapping or incomplete layout remains inspection-only and is refused; the inspector never guesses at offsets.
+- The writer uses the existing 3-knot Hermite model and preserves the donor's torque-point count by sampling that curve. The low-RPM knot remains a modelling assumption (70% of peak torque). It proportionally scales the donor's existing rigid-body mass distribution to the target total, scales both detected aero speed scalars by the target/donor design-speed ratio, and scales detected gearbox final drives inversely by that ratio. These are explicit donor-preserving approximations, not a fully calibrated drivetrain/aero simulation.
+- Transmission type, gear count, gear/shift thresholds, tyre grip, downforce, 0–100 and Rollout are not modified by the seven-field writer. The category alone is stored in `addon.json`; transmission, gear count and tyre/grip family remain preview-only.
+- The physical writer is donor-independent, but this does not yet make the entire BNDL converter universal: the current identity-retarget path still requires its validated VehicleComponent / RaceCarPhysicalDefinition / HandlingBehaviour / VehicleGraphicsSpec resource graph and child-resource relationships. Pairs outside that identity profile are rejected before writing.
+- The two-mode architecture is still only partly implemented. The current GUI exposes REPLACE → ADDON; the shared writer API is mode-independent and can be reused by FROM SCRATCH, but native-donor discovery and the FROM SCRATCH GUI/executor are not yet implemented.
 - Manual `displayStats` injection has been removed from the manifest builder. Display HP, top speed, 0–100, and NFS13Fix Rollout ratings will only be generated after physics is serialized, reopened, decoded, and calibrated.
 - The single-source pipeline is therefore **not yet complete**. Until its BNDL writer and read-back validation are implemented, an output keeps the REPLACE vehicle's physics.
 - It does not rebuild or convert model geometry, skeletons, materials or textures between different formats.
@@ -44,7 +47,7 @@ The planned two-mode architecture is documented in [research/CREATION_MODES_DESI
 
 ## Custom-performance research preview
 
-The GUI now accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and a target top speed. **Analyser / Dry-run** computes a mathematical curve preview, then leaves every source BNDL untouched. The preview marks the low-RPM torque assumption and does not pretend that the curve is already the game's effective engine map.
+The GUI accepts one technical sheet: peak power, peak torque, the RPM for each, redline, curb mass and target top speed. **Analyser / Dry-run** computes a mathematical curve preview and a read-only compatibility report. **2. Générer l'ADDON** runs the schema-driven writer only when both HI and LO are write-ready; otherwise it stops without publishing an ADDON. The low-RPM torque assumption remains explicit and the generated curve is not claimed to be an OEM engine map.
 
 To inspect a donor vehicle before any custom-physics write, use the new read-only command:
 
@@ -55,9 +58,9 @@ $lo = "D:\Path\To\Vehicle files\VEH_435169_LO.BNDL"
 .\run.ps1 inspect-performance --hi $hi --lo $lo | Tee-Object -FilePath ".\performance-layout.json"
 ```
 
-The JSON includes the raw three-knot (or donor-specific count) point records, the schema offsets for XY / TangentIn / TangentOut, both plausible float-pair positions within the inline tangent blocks, per-record import refs, power-curve metadata, gearbox final drive, aero speed fields, and each rigid-body mass plus the total. It declares `write_performed: false`. Compare HI and LO before treating any offset or interpretation as reusable.
+The JSON includes the point records, the parent `XY` offset and the nested schema-resolved `Point2D.XY` offset for both tangents, import refs, power-curve fields, every detected gearbox final drive, aero speed fields and individual rigid-body mass offsets. It declares `write_performed: false` (inspection itself is always read-only) and `write_ready: true/false` with explicit blockers. Offsets are calculated separately for each HI and LO file; none are borrowed from a donor-specific constant.
 
-The currently observed GT-R layout has a nested `Point2DWithTangents` record whose two inline `Point2D` children are not safely writable by assuming the child schema's ordinary object offset. The inspector is intended to settle that ambiguity using the exact PC BNDLs supplied by the user. No custom-physics conversion is enabled until that is resolved and validated in-game.
+When the pair is write-ready, `convert` consumes those offsets before retargeting the resource IDs, writes the custom physics into the in-memory source copies, then reopens both staged BNDLs and verifies every written field before publishing. The writer does not require the GT-R Egoist fingerprint. Compare the HI/LO reports and review the assumptions recorded under `performance_physics_write` in `conversion-report.json`.
 
 The 0–100 value and seven Rollout ratings are still not predicted. They need a calibrated model against actual NFS13 in-game data; no guessed values are written.
 
@@ -161,7 +164,7 @@ For CLI use with a custom manufacturer, provide both a custom `--manufacturer-id
 
 You may also provide `--donor-vehicle-id` when the NFS13Fix fallback should refer to a different existing vehicle. It defaults to the detected source/replaced vehicle ID. This is not a performance or physics input.
 
-The converter deliberately does not write manual HP / top-speed / 0–100 / Rollout metadata. The seven technical fields are accepted for preview through `plan`; custom-performance `convert` is blocked until physics serialization is proven. See `research/PERFORMANCE_PIPELINE.md` for the single-source design and current boundary.
+The converter deliberately does not write manual HP / top-speed / 0–100 / Rollout metadata. The seven technical fields are accepted by `plan` for inspection/preview and by `convert` for the dynamic writer. If the HI/LO inspector cannot validate the required fields, conversion fails closed. See `research/PERFORMANCE_PIPELINE.md` for the exact generated fields and current limitations.
 
 By default the tool refuses to overwrite an existing output folder. For a previously generated ADDON with the same `vehicleId`, pass `--overwrite` to replace the complete folder after BNDL validation. On success it creates:
 
