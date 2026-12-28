@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0a10 — nested physical-structure pointer bounds correction
+
+- Corrected `RaceCarPhysicalDefinition.PhysicalDefinition` validation: a plain Genesys pointer occupies a four-byte slot in the parent object; it must not be bounded using the target struct's full size.
+- Added descriptor-aware nested-structure validation for inline values and simple pointers, applied to HandlingBehaviour.Engine, AerodynamicBehaviour, Engine.Power_curve, PhysicalDefinition and gearbox structs.
+- Corrected `PhysicalDefinition.RigidBodies`: the parent stores a 32-bit pointer to an inline array, while `mu_type_size` is the RigidBody element stride (for the Supra extraction, the schema describes a RigidBody record rather than a four-byte array element).
+- Nested object bases and target struct spans are checked against the owning Genesys chunk. Pointer slots that are external resource imports fail closed with an explicit resource-aware-resolution blocker.
+- Added regressions for a small RaceCarPhysicalDefinition parent containing a pointer to a larger PhysicalDefinition schema, pointer metadata-width variants, true out-of-bounds slots, and RigidBody element-size semantics.
+- GitHub Actions Python tests run #62 (`52237020092`): package compileall succeeded and all 61 tests passed.
+- Validation boundary: no new inspection of the user's real Supra HI/LO pair or in-game ADDON test is included. This fixes descriptor/bounds handling; it does not yet implement external-resource import resolution or universal identity retargeting.
+
 ## 0.2.0a9 — TorqueCurve pointer-slot bounds correction
 
 - Corrected the interpretation of Genesys `mu_type_size`: it describes each array element, not the storage width of a pointer field inside its parent object.
