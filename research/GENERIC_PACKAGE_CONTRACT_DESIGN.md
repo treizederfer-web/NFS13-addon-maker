@@ -216,3 +216,21 @@ The package publisher must refuse a package with an unresolved mandatory edge, t
 10. Performance optimization only after functional portability is proven.
 
 The next immediate Addon Maker task is generic graph discovery/ownership classification, while NFS13Fix work continues the resource lookup lifecycle audit. Do not implement donorless parsing before the runtime resource map is understood.
+
+
+## 11. Production graph-walker audit (2026-12-28)
+
+The current production graph helpers are not yet a generic ResourceGraph engine:
+
+- §genesys.py::reachable_objects§ follows import edges only when the target type is TYPE_OBJECT (0x015). It does not traverse ConvexHull (0x303) or GraphicsSpec (0x106) dependencies.
+- §scalar_unique_id_fields§ reads only inline scalar UniqueId fields with type UNIQUE_ID_TYPE, size 4 and flags 0.
+- §update_unique_id_fields§ rewrites those scalar values only when they fall in sourceVehicleId..sourceVehicleId+max_delta; the default max_delta is 0x100. This is schema-aware field access, but ownership is still inferred from the numeric window.
+- §retarget.py::_identify_bundle§ finds VehicleComponent and RaceCarPhysicalDefinition through their GCID and schema, finds GraphicsSpec by low32(vehicle ID), has a +23 HandlingBehaviour fallback, and hard-requires the five physical child IDs source+4..+8.
+- §build_id_map§ includes the fixed roots/children and rejects IDs outside the +0x100 identity window.
+- The read-only §research/inspect_resource_graph.py§ is broader: it reports OBJECT, CONVEX_HULL and GRAPHICS_SPEC nodes, and imports to those node types. Its FOLLOW_TYPES set is still only TYPE_OBJECT, so ConvexHull and GraphicsSpec are reported as leaves rather than recursively traversed dependencies. Its incoming-reference index is scoped to the supplied HI/LO pair.
+- The BNDL reader itself retains full 64-bit ResourceID, type_id and stream; it supports duplicate ResourceIDs across streams and can remap IDs/imports using an explicit map. It does not currently determine ownership or generate that map.
+- There is no production §resource_graph.py§ module in the current source tree. Resource-graph ownership/discovery remains a research diagnostic plus profile-bound retargeter.
+
+Next Maker implementation should add a production graph abstraction only after tests define typed edge semantics. The first safe milestone is read-only generic graph inventory (all supported node/edge types, explicit HI/LO matching and external reference classification), followed by an ownership classifier that refuses ambiguity. Do not turn the research inspector's local incoming-owner boolean into a production ownership decision.
+
+Current code references: §src/nfs13_addon_maker/genesys.py§, §src/nfs13_addon_maker/retarget.py§, §research/inspect_resource_graph.py§, §src/nfs13_addon_maker/bndl.py§.
