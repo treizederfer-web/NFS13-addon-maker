@@ -295,17 +295,17 @@ class PerformanceModelTests(unittest.TestCase):
                 struct.pack_into("<f", handle_data, offset, float(value))
 
             point_records = []
-            for index, (xy, tangent_in, tangent_out) in enumerate(((0x40, 0x80, 0xA0), (0x50, 0x90, 0xB0), (0x60, 0xA0, 0xC0))):
+            for index, (xy, tangent_in, tangent_out) in enumerate(((0x40, 0x80, 0x90), (0x50, 0xA0, 0xB0), (0x60, 0xC0, 0xD0))):
                 point_records.append({
                     "index": index,
                     "parent_xy_offset": f"0x{xy:X}",
                     "tangent_in_xy_offset": f"0x{tangent_in:X}",
                     "tangent_out_xy_offset": f"0x{tangent_out:X}",
                 })
-            struct.pack_into("<f", handle_data, 0xD0, 150.0)
-            struct.pack_into("<f", handle_data, 0xD4, 165.0)
-            struct.pack_into("<f", handle_data, 0xE0, 3.0)
-            struct.pack_into("<f", handle_data, 0xE4, 3.2)
+            struct.pack_into("<f", handle_data, 0xE0, 150.0)
+            struct.pack_into("<f", handle_data, 0xE4, 165.0)
+            struct.pack_into("<f", handle_data, 0xF0, 3.0)
+            struct.pack_into("<f", handle_data, 0xF4, 3.2)
             handle.set_chunk(0, bytes(handle_data))
 
             physical_data = bytearray(physical.chunks[0])
@@ -333,12 +333,12 @@ class PerformanceModelTests(unittest.TestCase):
                 "aerodynamic": {
                     "design_top_speed_mph": 150.0,
                     "boost_top_speed_mph": 165.0,
-                    "design_field_offset": "0xD0",
-                    "boost_field_offset": "0xD4",
+                    "design_field_offset": "0xE0",
+                    "boost_field_offset": "0xE4",
                 },
                 "gearboxes": [
-                    {"final_drive": 3.0, "final_drive_offset": "0xE0"},
-                    {"final_drive": 3.2, "final_drive_offset": "0xE4"},
+                    {"final_drive": 3.0, "final_drive_offset": "0xF0"},
+                    {"final_drive": 3.2, "final_drive_offset": "0xF4"},
                 ],
                 "physical_mass_layout": {
                     "total_mass_kg": 1600.0,
@@ -374,11 +374,9 @@ class PerformanceModelTests(unittest.TestCase):
                 struct.unpack_from("<f", handle_data, 0x14)[0],
                 float(spec.peak_torque_rpm),
             )
-            self.assertAlmostEqual(
-                struct.unpack_from("<2f", handle_data, 0x50),
-                (float(spec.peak_torque_rpm), float(spec.peak_torque_nm)),
-                places=3,
-            )
+            peak_xy = struct.unpack_from("<2f", handle_data, 0x50)
+            self.assertAlmostEqual(peak_xy[0], float(spec.peak_torque_rpm), places=3)
+            self.assertAlmostEqual(peak_xy[1], float(spec.peak_torque_nm), places=3)
             self.assertAlmostEqual(
                 struct.unpack_from("<f", physical_data, 0x20)[0]
                 + struct.unpack_from("<f", physical_data, 0x24)[0],
