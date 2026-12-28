@@ -123,7 +123,7 @@ def _nested_bases(
             return [], external, [f"{label}: inline child extends beyond chunk 0"]
         return [position], external, issues
 
-    if ops == (VALUE_TYPE_POINTER,) or ops == (VALUE_TYPE_OFFSET,):
+    if ops == (VALUE_TYPE_POINTER,):
         imported_id = imports_by_offset.get(position)
         if imported_id is not None:
             external.append({
@@ -514,6 +514,7 @@ def _compare(hi: dict[str, Any], lo: dict[str, Any]) -> dict[str, Any]:
         for item in report["unique_id_fields"]:
             key = (
                 item["resource_id"],
+                item["stream"],
                 tuple(item["schema_path"]),
                 item["absolute_chunk_offset"],
                 item["field_hash"],
