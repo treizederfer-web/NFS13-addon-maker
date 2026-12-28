@@ -385,8 +385,16 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     bodies_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES, "PhysicalDefinition.RigidBodies")
     count_field = _schema_field(type_db, physical_schema, HASH_RIGID_BODIES_COUNT, "PhysicalDefinition.RigidBodiesCount")
     main_field = _schema_field(type_db, physical_schema, HASH_MAIN_RIGID_BODY_INDEX, "PhysicalDefinition.MainRigidBodyIndex")
+    if bodies_field.flags & 0x01 == 0 or bodies_field.size != 4:
+        raise BundleError("PhysicalDefinition.RigidBodies is not a 32-bit Genesys pointer")
+    if count_field.flags != 0 or count_field.size != 2:
+        raise BundleError("PhysicalDefinition.RigidBodiesCount is not an inline uint16")
+    if main_field.flags != 0 or main_field.size != 4:
+        raise BundleError("PhysicalDefinition.MainRigidBodyIndex is not an inline int32")
     bodies_pointer = _read_u32(data, physical_base + bodies_field.offset, "RigidBodies pointer", endian)
     count = _read_u16(data, physical_base + count_field.offset, "RigidBodiesCount", endian)
+    if physical_base + main_field.offset < 0 or physical_base + main_field.offset + 4 > len(data):
+        raise BundleError("MainRigidBodyIndex lies outside Genesys chunk 0")
     main_index = struct.unpack_from(endian + "i", data, physical_base + main_field.offset)[0]
     body_schema = type_db.for_resource(bodies_field.type_id)
     if body_schema is None or body_schema.size <= 0:
@@ -394,6 +402,10 @@ def _inspect_physical_mass(resource: Resource, type_db: TypeDatabase, endian: st
     if not 1 <= count <= 64 or not 0 <= main_index < count:
         raise BundleError(f"invalid physical rigid-body array (count={count}, main_index={main_index})")
     mass_field = _schema_field(type_db, body_schema, HASH_RIGID_BODY_MASS, "RigidBody.Mass")
+    if mass_field.flags != 0 or mass_field.size != 4:
+        raise BundleError("RigidBody.Mass is not an inline float32 field")
+    if bodies_pointer <= 0 or bodies_pointer + count * body_schema.size > len(data):
+        raise BundleError("RigidBodies array lies outside Genesys chunk 0")
     bodies = []
     for index in range(count):
         base = bodies_pointer + index * body_schema.size
@@ -445,10 +457,16 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         if point_schema is None or point_schema.schema_id != SCHEMA_TORQUE_POINT:
             raise BundleError(f"{variant}: TorqueCurve element schema is not Point2DWithTangents")
         pointer = _read_u32(data, power_base + pointer_field.offset, "TorqueCurve pointer")
+        if pointer <= 0:
+            raise BundleError(f"{variant}: TorqueCurve pointer is null")
         count_pos = power_base + count_field.offset
         if count_pos >= len(data):
             raise BundleError("TorqueCurveCount outside Genesys chunk")
         count = data[count_pos]
+        if pointer_field.flags & 0x01 == 0 or pointer_field.size != 4:
+            raise BundleError(f"{variant}: TorqueCurve is not a 32-bit Genesys pointer")
+        if count_field.flags != 0 or count_field.size != 1:
+            raise BundleError(f"{variant}: TorqueCurveCount is not an inline uint8")
         power_fields = {
             "redline_rpm": HASH_REDLINE_RPM,
             "peak_torque_rpm": HASH_PEAK_TORQUE_RPM,
@@ -459,6 +477,8 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         power_scalars = {}
         for key, name_hash in power_fields.items():
             field = _schema_field(type_db, power_schema, name_hash, "Power_curve." + key)
+            if field.flags != 0 or field.size != 4:
+                raise BundleError(f"{variant}: Power_curve.{key} is not an inline float32")
             power_scalars[key] = {
                 "value": _read_f32(data, power_base + field.offset, "Power_curve." + key, bundle.endian),
                 "offset": f"0x{power_base + field.offset:X}",
@@ -496,6 +516,8 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 raise BundleError(f"{variant}: torque point {index} lies outside chunk 0")
             ti = base + tangent_in_field.offset
             to = base + tangent_out_field.offset
+            if xy_field.offset < 0 or xy_field.offset + 8 > point_schema.size:
+                raise BundleError(f"{variant}: parent XY field extends beyond torque point {index}")
             if ti < base or ti + tangent_in_field.size > base + point_schema.size:
                 raise BundleError(f"{variant}: TangentIn field extends beyond torque point {index}")
             if to < base or to + tangent_out_field.size > base + point_schema.size:
@@ -544,6 +566,9 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
         aero_schema = node["aero_schema"]
         aero_design = _schema_field(type_db, aero_schema, HASH_AERO_DESIGN_SPEED, "AerodynamicBehaviour.DesignTopSpeed")
         aero_boost = _schema_field(type_db, aero_schema, HASH_AERO_BOOST_SPEED, "AerodynamicBehaviour.BoostTopSpeed")
+        if any(field.flags != 0 or field.size != 4 for field in (aero_design, aero_boost)):
+            raise BundleError(f"{variant}: aerodynamic speed fields are not inline float32 values")
+        physical_mass_layout = _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian)
         gearboxes = []
         for field in type_db.all_fields(node["engine_schema"]):
             child = type_db.for_resource(field.type_id) if field.type_id else None
@@ -551,12 +576,43 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
                 continue
             base = _nested_base(data, node["engine_base"], field, "Engine.Gearbox")
             diff = _schema_field(type_db, child, HASH_GEARBOX_DIFFERENTIAL, "Gearbox.Differential")
+            if diff.flags != 0 or diff.size != 4:
+                raise BundleError(f"{variant}: Gearbox.Differential is not an inline float32 field")
             gearboxes.append({
                 "base": f"0x{base:X}",
                 "final_drive_offset": f"0x{base + diff.offset:X}",
                 "final_drive": _read_f32(data, base + diff.offset, "Gearbox.Differential", bundle.endian),
             })
 
+        design_top_speed_mph = _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian)
+        boost_top_speed_mph = _read_f32(data, node["aero_base"] + aero_boost.offset, "Aero boost top speed", bundle.endian)
+        variant_blockers = list(tangent_resolution_errors)
+        if count < 3:
+            variant_blockers.append(f"{variant}: torque curve has {count} points; at least 3 are required")
+        if not gearboxes:
+            variant_blockers.append(f"{variant}: no gearbox final-drive field was found")
+        if design_top_speed_mph <= 0:
+            variant_blockers.append(f"{variant}: design top speed must be positive")
+        if boost_top_speed_mph <= 0:
+            variant_blockers.append(f"{variant}: boost top speed must be positive")
+        if any(item["final_drive"] <= 0 for item in gearboxes):
+            variant_blockers.append(f"{variant}: every gearbox final drive must be positive")
+        if any(item["mass_kg"] <= 0 for item in physical_mass_layout["rigid_bodies"]):
+            variant_blockers.append(f"{variant}: rigid-body masses must all be positive")
+        # A writer may only touch scalar float locations, never embedded imports.
+        record_imports = [
+            item["offset"]
+            for point in point_records
+            for item in point["imports_in_record"]
+        ]
+        for point in point_records:
+            for field_name in ("parent_xy_offset", "tangent_in_xy_offset", "tangent_out_xy_offset"):
+                value = point.get(field_name)
+                if value is None:
+                    continue
+                start = _offset_value(value, f"{variant} {field_name}")
+                if any(start <= _offset_value(import_offset, "Genesys import") < start + 8 for import_offset in record_imports):
+                    variant_blockers.append(f"{variant}: {field_name} overlaps a Genesys import entry")
         report["variants"][variant] = {
             "handling_resource_id": f"0x{identity.handling_resource.resource_id:016X}",
             "power_curve_base": f"0x{power_base:X}",
@@ -583,29 +639,16 @@ def inspect_performance_layout(hi: Bundle, lo: Bundle, source_vehicle_id: int | 
             },
             "torque_points_raw": point_records,
             "aerodynamic": {
-                "design_top_speed_mph": _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian),
-                "boost_top_speed_mph": _read_f32(data, node["aero_base"] + aero_boost.offset, "Aero boost top speed", bundle.endian),
+                "design_top_speed_mph": design_top_speed_mph,
+                "boost_top_speed_mph": boost_top_speed_mph,
                 "design_field_offset": f"0x{node['aero_base'] + aero_design.offset:X}",
                 "boost_field_offset": f"0x{node['aero_base'] + aero_boost.offset:X}",
             },
             "gearboxes": gearboxes,
             "physical_resource_id": f"0x{identity.physical_definition.resource_id:016X}",
-            "physical_mass_layout": _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian),
-            "write_ready": not (
-                tangent_resolution_errors
-                or count < 3
-                or not gearboxes
-                or not math.isfinite(_read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian))
-                or _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian) <= 0
-                or not all(item["mass_kg"] > 0 for item in _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian)["rigid_bodies"])
-            ),
-            "write_blockers": [
-                *tangent_resolution_errors,
-                *([f"{variant}: torque curve has {count} points; at least 3 are required"] if count < 3 else []),
-                *([f"{variant}: no gearbox final-drive field was found"] if not gearboxes else []),
-                *([f"{variant}: design top speed must be positive"] if _read_f32(data, node["aero_base"] + aero_design.offset, "Aero design top speed", bundle.endian) <= 0 else []),
-                *([f"{variant}: rigid-body masses must all be positive"] if not all(item["mass_kg"] > 0 for item in _inspect_physical_mass(identity.physical_definition, type_db, bundle.endian)["rigid_bodies"]) else []),
-            ],
+            "physical_mass_layout": physical_mass_layout,
+            "write_ready": not variant_blockers,
+            "write_blockers": variant_blockers,
         }
     all_blockers = [
         blocker
