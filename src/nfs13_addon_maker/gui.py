@@ -444,9 +444,11 @@ def main() -> int:
                 )
             if mode == "convert":
                 raise ValueError(
-                    "L'écriture des performances custom est temporairement verrouillée : le pointage brut "
-                    "des tangentes Hermite doit d'abord être confirmé dans HI et LO. Utilise Analyser / Dry-run "
-                    "ou Inspecter le layout physique. La conversion standard sans fiche technique reste disponible."
+                    "Le writer de performances custom validé séparément (V4.0.3) n'est pas encore intégré "
+                    "au convertisseur générique. Ce writer utilise un profil donneur GT-R Egoist / U9X strict "
+                    "et ne peut pas être appliqué automatiquement à cette voiture. "
+                    "Utilise Inspecter le layout physique sur les BNDL HI/LO pour établir son propre profil. "
+                    "Aucun fichier n'a été écrit."
                 )
             for key, option in performance_fields:
                 args += [option, fields[key].get().strip()]
