@@ -1,6 +1,6 @@
 # NFS13 Addon Maker
 
-**Version 0.2.0a8 — Genesys value-type and array-indirection resolver**
+**Version 0.2.0a9 — Genesys TorqueCurve pointer-slot bounds fix**
 
 A small command-line tool for preparing Need for Speed: Most Wanted (2012) PC replacement-vehicle bundles as independent NFS13Fix ADDON folders.
 
