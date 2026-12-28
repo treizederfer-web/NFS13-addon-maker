@@ -228,7 +228,67 @@ class BndlImportGraphTests(unittest.TestCase):
         self.assertEqual(result["edges"][0]["source_type_id"], "0x207")
         self.assertEqual(result["edges"][0]["target_resolved_in_scan"], True)
 
-    def test_requires_a_reference_or_source_type_filter(self):
+
+    def test_filters_by_exact_full_target_resource_id_not_low32_alias(self):
+        target_id = 0x0100000000001234
+        same_low32_other_namespace = 0x0101000000001234
+        ignored_id = 0x0100000000005678
+        owner = owner_resource(
+            0x010000000000AAAA,
+            0x15,
+            [target_id, same_low32_other_namespace, ignored_id],
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "OWNER.BNDL").write_bytes(make_bndl([
+                owner,
+                plain_resource(target_id, 0x15),
+                plain_resource(same_low32_other_namespace, 0x15),
+                plain_resource(ignored_id, 0x15),
+            ]))
+            result = build_import_catalog(
+                root,
+                target_resource_ids={target_id},
+            )
+
+        self.assertEqual(result["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            result["edges"][0]["target_resource_id"],
+            f"0x{target_id:016X}",
+        )
+        self.assertEqual(
+            result["filters"]["exact_target_resource_ids"],
+            [f"0x{target_id:016X}"],
+        )
+
+    def test_reads_exact_target_ids_from_comment_aware_file(self):
+        target_id = 0x0100000000001234
+        owner = owner_resource(0x010000000000AAAA, 0x15, [target_id])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "OWNER.BNDL").write_bytes(make_bndl([
+                owner,
+                plain_resource(target_id, 0x15),
+            ]))
+            target_file = root / "targets.txt"
+            target_file.write_text(
+                "# exact 64-bit ResourceIDs\\n"
+                "0x0100000000001234 # target\\n",
+                encoding="utf-8",
+            )
+            from research.inspect_bndl_import_graph import _read_target_id_file
+            result = build_import_catalog(
+                root,
+                target_resource_ids=_read_target_id_file(target_file),
+            )
+
+        self.assertEqual(result["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            result["edges"][0]["target_resource_id"],
+            f"0x{target_id:016X}",
+        )
+
+    def test_requires_at_least_one_filter(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "EMPTY.BNDL").write_bytes(make_bndl([]))
