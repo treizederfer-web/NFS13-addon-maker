@@ -6,6 +6,7 @@
 - New files are staged and verified before a sibling-directory swap; the previous folder is restored if publishing fails.
 - Added conversion-report overwrite metadata and tests for non-default class/drivetrain/gear/tyre selections.
 - Clarified that only `vehicleClass` is stored in `addon.json`; transmission, gear count and tyre profile remain preview-only and do not alter BNDL physics.
+- Clarified that the separate V4.0.3 GT-R Egoist/U9X physics writer is not yet integrated into this generic converter and cannot be used as a universal donor profile.
 
 ## 0.2.0a4 — Vehicle configuration preview
 - Added donor-inherited ADDON category selection and explicit Exotic/Sports/Muscle/Race/SUV/Everyday overrides.
