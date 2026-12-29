@@ -446,6 +446,7 @@ def build_import_catalog(
     return {
         "profile": "pc-retail-bndl-import-reference-catalog-v1",
         "read_only": True,
+        "write_performed": False,
         "scan_method": (
             "BND2 resource tables plus chunk 0 only for resources with imports; "
             "no chunk 1-3 payloads are read or inflated"
