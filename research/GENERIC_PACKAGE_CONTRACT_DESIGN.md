@@ -499,3 +499,14 @@ The native nested-import path makes ResourceID uniqueness a package-system invar
 8. The package catalog/report must record the allocator version, canonical packageId, source-node→target-ResourceID map, HI/LO correspondence, namespace policy, collision-check scope and any shared exceptions. Rebuilding the same package from the same inputs and allocator version must reproduce the same IDs.
 
 This requirement is a contract/design decision grounded in the manager-wide native lookup. It does not claim that the allocator, runtime package registry or context-aware resolver has been implemented. Do not start runtime changes or tests as a substitute for completing the static handler/namespace reverse.
+
+
+## IDA names for native ResourceID/import evidence (29 December 2026)
+
+The active Chameleon IDB now exposes stable names for the relevant native import path. See the [complete rename register](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/IDA_SYMBOL_RENAME_REGISTER_2026-12-29.md):
+
+- `sub_AD2AC0` at `0x00AD2AC0` → `BNDL_MaterializeChildImports_AD2AC0`.
+- `sub_AD0FD0` at `0x00AD0FD0` → `BNDL_ResolveResourceID_Thunk_AD0FD0` (an external-target thunk in this IDB, not a local resolver body).
+- `sub_AD4810` at `0x00AD4810` → `BNDL_CompareResourceIDPair_AD4810`.
+
+These names improve navigation but do not change the manager-wide lookup contract or the requirement for collision-free full 64-bit package-owned ResourceIDs.
