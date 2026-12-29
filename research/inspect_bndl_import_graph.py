@@ -468,6 +468,13 @@ def build_import_catalog(
             }
             for resource_id, uses in sorted(unresolved_graph_provenance.items())
         ],
+        "resource_graph_unresolved_import_target_matches": [
+            {
+                "resource_id": f"0x{resource_id:016X}",
+                "matches": target_index.get(resource_id, []),
+            }
+            for resource_id in sorted(unresolved_graph_provenance)
+        ],
         "filters": {
             "unique_id_low32_values": len(wanted_values),
             "resource_graph_resource_ids": len(graph_target_ids),
