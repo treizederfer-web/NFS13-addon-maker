@@ -176,3 +176,15 @@ A generic identity transform must:
 - preserve shared IDs or clone/rewire only when a semantic ownership decision justifies it.
 
 The current +4..+8 physical child check, +0x100 range and +23 HandlingBehaviour fallback are historical profile assumptions. They are not acceptable as universal rules and must not be widened or deleted without replacing them with graph/schema discovery and tests.
+
+## 2026-12-29 — Audio ResourceID and unresolved import scan constraints
+
+Static reverse evidence relevant to any future identity retarget profile:
+
+- The Queue2 CRC for GT-R `435169` (`0x642D499F` vehiclesound, `0xC5F44DA8` competitorsound) aliases the low32 of two full ResourceIDs with high32 zero. Their ResourceTable `type_id` is `0x207 VehicleSound`. Do not treat either CRC as a BNDL type or as a full package-ownership decision.
+- The root `0x642D499F` imports 5 GenesysObject (`0x15`) and 3 Wave (`0x81`) resources; the competitor root `0xC5F44DA8` imports 3 GenesysObject (`0x15`). These are GT-R-specific observed counts only.
+- The different scalar key `0x226BE` in the Genesys `Vehicle_Sound` object is an import/lookup into `SOUND/METALCAR.BNDL` with full ResourceID `0x01000000000226BE`, type `0x15`; it is not the Queue2 VehicleSound root.
+- The current Queue2 hook first asks the native manager for the Addon-derived CRC key, then falls back to the donor-derived key only on miss. A sample ADDON package still stores donor-keyed VehicleSound records; this is fallback-dependent, not donorless audio ownership.
+- Full ResourceIDs `0x642D499F` and `0xC5F44DA8` exist in both the donor's vanilla BNDLs and the ADDON package's BNDLs. Since the native resolver is manager-wide, the winning context among duplicates is not yet proven.
+
+Do not generalize this GT-R graph to all vehicles. The exact unresolved-import scanner has been corrected to include `unresolved_imports[].resource_id` in addition to reachable graph nodes, and a separate read-only classifier requires 100% exact target coverage and zero scan errors. The complete installed BNDL root is still required to produce the real 94-target classification report. This constraint is a blocker for finalizing manifest v2 shared/owned routing.
