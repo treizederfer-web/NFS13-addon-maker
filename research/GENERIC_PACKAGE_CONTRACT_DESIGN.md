@@ -527,3 +527,12 @@ This is evidence-only. It does **not** define or freeze manifest v2.
 Before specifying generic `game_shared` versus `package_owned` audio declarations or finalizing v2 resource-routing rules, classify the 94 exact full ResourceIDs referenced by the GT-R graph's 235 unresolved imports per HI/LO variant. The previous 2,067-BNDL report filtered different low32 UniqueId values and source type 0x207, so it cannot classify these targets. `inspect_bndl_import_graph.py --resource-graph-report` now includes unresolved import targets, and `classify_resource_graph_unresolved_imports.py` produces the candidate classes; the actual full-root scan has not yet been run because the game BNDL root was not mounted in the analysis session.
 
 Do not infer a universal resource graph from the GT-R sample. Retain the full ResourceID, BNDL type_id, stream, target bundle locations, source-owner provenance, HI/LO variant and duplicate candidate records as separate fields.
+
+
+## 2026-12-29 — ResourceTable presence is independent of reverse import edges
+
+The exact ResourceGraph unresolved-import scan now emits a direct `resource_graph_unresolved_import_target_matches` array for every full uint64 target ID, including all bundle/type/stream/table-index candidates found in the complete scanned root. This is separate from importer edges.
+
+This matters for ownership decisions: a resource can be present in a global BNDL ResourceTable even when no other resource in the scanned root imports it. `target_matches_in_scanned_bundles` on an edge is not a complete existence index. The classifier now derives `game_shared_candidate`, `package_owned_candidate`, mod-only or missing status from the direct ResourceTable match list and reports reverse importers separately. A test covers a globally present resource with zero reverse import edges.
+
+The CI test workflow passed on `main` commit `6e2c6f7b10d2a640784bb3aebb2da8fa0d23c7e7` (132 tests). The full installed-game root scan has still not run in this analysis environment because the local PC BNDL directory is not available. Manifest v2 shared/owned routing remains gated on that real report.
