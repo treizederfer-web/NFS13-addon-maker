@@ -178,6 +178,10 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
                 for edge in catalog["edges"]
             )
         )
+        self.assertEqual(
+            len(catalog["resource_graph_unresolved_import_target_matches"]),
+            len(targets),
+        )
         result = classify_resource_graph_unresolved_imports(graph, catalog)
         resources = {item["resource_id"]: item for item in result["resources"]}
 
@@ -210,6 +214,38 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
                 "package_owned_candidate": 1,
             },
         )
+
+    def test_classifies_global_resource_with_no_reverse_import_edges(self):
+        target = 0x0100000000004001
+        graph = make_graph([target])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "VEHICLES").mkdir()
+            (root / "VEHICLES" / "VEH_435169_HI.BNDL").write_bytes(
+                make_bndl([plain_resource(0x0100000000004AAA, 0x106)])
+            )
+            (root / "SOUND").mkdir()
+            (root / "SOUND" / "GLOBAL.BNDL").write_bytes(
+                make_bndl([plain_resource(target, 0x15, stream=0)])
+            )
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        self.assertEqual(catalog["summary"]["filtered_import_edges"], 0)
+        direct = catalog["resource_graph_unresolved_import_target_matches"]
+        self.assertEqual(len(direct), 1)
+        self.assertEqual(direct[0]["resource_id"], f"0x{target:016X}")
+        self.assertEqual(direct[0]["matches"][0]["bundle"], "SOUND/GLOBAL.BNDL")
+
+        result = classify_resource_graph_unresolved_imports(graph, catalog)
+        resource = result["resources"][0]
+        self.assertEqual(resource["incoming_import_edge_count"], 0)
+        self.assertEqual(resource["ownership_classification"], "game_shared_candidate")
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
