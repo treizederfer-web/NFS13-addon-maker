@@ -72,12 +72,35 @@ def _read_report_values(report_paths: list[Path]) -> tuple[set[int], dict[int, l
 
 
 
+def _parse_full_resource_id(raw_id: Any, label: str, path: Path) -> int:
+    try:
+        value = int(raw_id, 16) if isinstance(raw_id, str) else raw_id
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{path}: invalid {label} ResourceID {raw_id!r}") from exc
+    if isinstance(value, bool) or not isinstance(value, int) or not (
+        0 < value <= 0xFFFFFFFFFFFFFFFF
+    ):
+        raise ValueError(f"{path}: {label} has invalid full uint64 ResourceID")
+    return value
+
+
 def _read_resource_graph_targets(
     report_paths: list[Path],
-) -> tuple[set[int], dict[int, list[dict[str, Any]]]]:
-    """Read exact full ResourceIDs from read-only HI/LO ResourceGraph reports."""
-    resource_ids: set[int] = set()
-    provenance: dict[int, list[dict[str, Any]]] = {}
+) -> tuple[
+    set[int],
+    dict[int, list[dict[str, Any]]],
+    dict[int, list[dict[str, Any]]],
+]:
+    """
+    Read exact HI/LO node IDs and exact targets listed by unresolved_imports.
+
+    The latter are deliberately retained as a separate provenance set: a node
+    is a resource reachable inside the vehicle graph, while an unresolved
+    import target is the external dependency this scan must try to locate.
+    """
+    node_ids: set[int] = set()
+    node_provenance: dict[int, list[dict[str, Any]]] = {}
+    unresolved_target_provenance: dict[int, list[dict[str, Any]]] = {}
     for path in report_paths:
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
@@ -109,21 +132,10 @@ def _read_resource_graph_targets(
             for index, node in enumerate(nodes):
                 if not isinstance(node, dict):
                     raise ValueError(f"{path}: {variant_name}.nodes[{index}] must be an object")
-                raw_id = node.get("resource_id")
-                try:
-                    value = int(raw_id, 16) if isinstance(raw_id, str) else raw_id
-                except ValueError as exc:
-                    raise ValueError(
-                        f"{path}: invalid {variant_name} ResourceID {raw_id!r}"
-                    ) from exc
-                if isinstance(value, bool) or not isinstance(value, int) or not (
-                    0 < value <= 0xFFFFFFFFFFFFFFFF
-                ):
-                    raise ValueError(
-                        f"{path}: {variant_name}.nodes[{index}] has invalid full uint64 ResourceID"
-                    )
-
-                resource_ids.add(value)
+                value = _parse_full_resource_id(
+                    node.get("resource_id"), f"{variant_name}.nodes[{index}]", path
+                )
+                node_ids.add(value)
                 schema = node.get("schema")
                 schema_name = None
                 if isinstance(schema, dict):
@@ -137,11 +149,43 @@ def _read_resource_graph_targets(
                     "schema": schema_name,
                     "depth_from_root": node.get("depth_from_root"),
                 }
-                records = provenance.setdefault(value, [])
+                records = node_provenance.setdefault(value, [])
                 if item not in records:
                     records.append(item)
 
-    return resource_ids, provenance
+            unresolved = variant.get("unresolved_imports", [])
+            if not isinstance(unresolved, list):
+                raise ValueError(
+                    f"{path}: {variant_name}.unresolved_imports must be an array"
+                )
+            for index, item in enumerate(unresolved):
+                if not isinstance(item, dict):
+                    raise ValueError(
+                        f"{path}: {variant_name}.unresolved_imports[{index}] must be an object"
+                    )
+                value = _parse_full_resource_id(
+                    item.get("resource_id"),
+                    f"{variant_name}.unresolved_imports[{index}]",
+                    path,
+                )
+                provenance = {
+                    "report": path.name,
+                    "source_vehicle_id": report.get("source_vehicle_id"),
+                    "variant": variant_name,
+                    "owner_resource_id": item.get("owner_resource_id"),
+                    "owner_type_id": item.get("owner_type_id"),
+                    "owner_stream": item.get("owner_stream"),
+                    "owner_schema": item.get("owner_schema"),
+                    "offset": item.get("offset"),
+                    "present_in_other_variant": item.get("present_in_other_variant"),
+                    "other_variant_types": item.get("other_variant_types", []),
+                    "other_variant_type_names": item.get("other_variant_type_names", []),
+                }
+                records = unresolved_target_provenance.setdefault(value, [])
+                if provenance not in records:
+                    records.append(provenance)
+
+    return node_ids | set(unresolved_target_provenance), node_provenance, unresolved_target_provenance
 
 def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str, Any]]]:
     file_size = path.stat().st_size
@@ -297,7 +341,7 @@ def build_import_catalog(
         raise ValueError(f"no .BNDL files found under {bndl_root}")
 
     wanted_values, provenance = _read_report_values(report_paths or [])
-    graph_target_ids, graph_provenance = _read_resource_graph_targets(
+    graph_target_ids, graph_provenance, unresolved_graph_provenance = _read_resource_graph_targets(
         resource_graph_report_paths or []
     )
     source_types = source_types or set()
@@ -395,6 +439,7 @@ def build_import_catalog(
                     "target_resolved_in_scan": bool(targets),
                     "matched_report_uses": provenance.get(target_low32, []),
                     "matched_resource_graph_nodes": graph_provenance.get(target_id, []),
+                    "matched_unresolved_resource_graph_imports": unresolved_graph_provenance.get(target_id, []),
                 })
 
     resolved_edges = sum(1 for edge in edges if edge["target_resolved_in_scan"])
@@ -415,9 +460,21 @@ def build_import_catalog(
         "source_resource_graph_reports": [
             str(path) for path in (resource_graph_report_paths or [])
         ],
+        "resource_graph_unresolved_import_target_provenance": [
+            {
+                "resource_id": f"0x{resource_id:016X}",
+                "uses": uses,
+            }
+            for resource_id, uses in sorted(unresolved_graph_provenance.items())
+        ],
         "filters": {
             "unique_id_low32_values": len(wanted_values),
             "resource_graph_resource_ids": len(graph_target_ids),
+            "resource_graph_node_resource_ids": len(graph_provenance),
+            "resource_graph_unresolved_import_target_ids": len(unresolved_graph_provenance),
+            "resource_graph_unresolved_import_target_resource_ids": [
+                f"0x{value:016X}" for value in sorted(unresolved_graph_provenance)
+            ],
             "source_type_ids": [f"0x{value:X}" for value in sorted(source_types)],
             "exact_target_resource_ids": [
                 f"0x{value:016X}" for value in sorted(target_resource_ids)
@@ -435,6 +492,19 @@ def build_import_catalog(
             "edges_unresolved_in_scanned_root": len(edges) - resolved_edges,
             "edges_with_multiple_target_candidates": sum(
                 1 for edge in edges if edge["target_match_count"] > 1
+            ),
+            "resource_graph_unresolved_import_target_ids": len(unresolved_graph_provenance),
+            "resource_graph_unresolved_targets_with_import_edges": len({
+                edge["target_resource_id"] for edge in edges
+                if edge["target_resource_id"] in {
+                    f"0x{value:016X}" for value in unresolved_graph_provenance
+                }
+            }),
+            "resource_graph_unresolved_targets_found_in_resource_tables": sum(
+                1 for value in unresolved_graph_provenance if target_index.get(value)
+            ),
+            "resource_graph_unresolved_targets_missing_from_resource_tables": sum(
+                1 for value in unresolved_graph_provenance if not target_index.get(value)
             ),
             "bundle_or_resource_errors": len(errors),
         },
