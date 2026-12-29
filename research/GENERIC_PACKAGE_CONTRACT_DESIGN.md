@@ -427,3 +427,33 @@ Commit `a77082cbdd478c97738e0e32494a7a26b54134ea` restricts accepted report prof
 GitHub Actions [run 52311041288](https://github.com/treizederfer-web/NFS13-addon-maker/actions/runs/52311041288) completed successfully: compileall and **126 tests** passed.
 
 **Still pending:** run the scanner against the user's complete installed game root `D:\EA\Need for Speed(TM) Most Wanted`, then classify incoming edges. The archived GT-R HI/LO pair alone is insufficient to identify global/shared ownership. Follow the exact PowerShell commands in the linked dumps-and-other-files report. The resulting labels describe serialized incoming BNDL imports only; they are not an ownership oracle.
+
+
+## 22. VehiclePaint / VehicleColourPalette constructor contract v1 — static reverse (2026-12-29)
+
+The detailed builder contract is now published in [`VEHICLE_PAINT_CONSTRUCTOR_SPEC.md`](VEHICLE_PAINT_CONSTRUCTOR_SPEC.md), current spec commit `f0a1df1054015b106dbe98612ea105280bfcaddf`. This section records the implementation boundary, not a claim that the constructor exists.
+
+### What the native PC path establishes
+- `VehiclePaint` schema `0x2AA7`, schema_id `0xACC8E627`, size `0xB0`; BNDL instance is GenesysObject type `0x015`, stream 3 in the sampled GT-R. Its chunk0 is `0xC0` bytes with the schema handle/import table at offset `0xB0`.
+- `VehicleColourPalette` schema `0x2AA0`, schema_id `0x9C491DF2`, size `0x1C`; BNDL instance is GenesysObject `0x015`, stream 3 in the sample. `+0x0C` is a schema-declared UniqueId/GameChangerID; `+0x10` is primary paint array and its count link resolves to `+0x19`; `+0x14` is secondary ColourGroup pointer→array→pointer and its count link resolves to `+0x18`.
+- A simple palette with one paint and no ColourGroups is the native-supported v1 shape: primary count `+0x19=1`, secondary count `+0x18=0`. Native `sub_584EA0` validates the current key against `VehiclePaint+0x74`; `sub_594560` selects the first primary entry as fallback when the current key is invalid and secondary count is zero.
+- CarSwap HSM `row+0x70` is the paint selection key `VehiclePaint+0x74` (`GameChangerID`). It is not the full ResourceID and not `VehiclePaint+0x70`.
+
+### Conservative paint authoring policy
+- `VehiclePaint+0x70` is `Display_Texture`. No direct consumer was found in the PC paint resolver, render-state loader, palette validator, selection/name accessors or swatch getters examined; those use material vectors and/or `+0x74/+0x78`. This does not prove a global UI null contract. V1 requires a nonzero, verified image resource under `UI/IMAGES/STREAMED` and treats it as a shared/global reference; it does not duplicate that image in the car BNDL.
+- Vectors: `+0x10 DirtColour`, `+0x20 DustColour` (copied to render state only when `VehicleComponent+0x93` is enabled), `+0x30` main linear diffuse, `+0x40` secondary/pearlescent swatch, `+0x50` specular colour, `+0x60` second diffuse/flake channel.
+- The eight scalar slots `+0x7C..+0x98` are active inputs to the material state but their public names/units remain unresolved. `+0x9C PaintColour` and `+0x9E Type` are enum-typed Genesys fields backed by separate enum schema resources (`0x01000000000031F6` and `0x01000000000031F0`); observed values are not proof of their labels. `+0xA0 ExpungeCityscape` is a named byte whose operation is unknown; `+0xA1` is an unresolved byte field.
+- Therefore v1 is template-preserving only: clone a verified vanilla `VehiclePaint` (candidate silver template `0x0100000000124627`), allocate a new full ResourceID and a new 32-bit `GameChangerID` at `+0x74`, keep a valid `Display_Texture`, and preserve every remaining field. Do not zero-init opaque fields or call the seed a mathematically neutral PBR paint.
+
+### Exact one-paint palette chunk (static derivation; not serializer-tested yet)
+- Palette chunk0 length `0x50`; schema handle slot at `0x00`, schema_id at `+0x08`, palette GameChangerID at `+0x0C`; primary pointer `+0x10=0x1C`; secondary pointer `+0x14=0x24`; secondary count `+0x18=0`; primary count `+0x19=1`.
+- One 8-byte paint handle at `0x1C..0x23`; empty secondary array begins at `0x24`; align import table to `0x30`. Import count two: schema handle `{ResourceID:0x0100000000002AA0, raw_offset:0x80000000}` and paint handle `{ResourceID:defaultVehiclePaintResourceId, raw_offset:0x8000001C}`. BNDL entry `type_id=0x015`, `import_offset=0x30`, `import_count=2`; keep verified stream placement and match HI/LO.
+- `VehicleComponent+0x1C` must import this palette's full ResourceID. `addon.json` should retain separate `defaultVehiclePaintResourceId` (full 64-bit BNDL object identity) and `defaultVehiclePaintSelectionId` (32-bit `VehiclePaint+0x74` used in HSM). An optional `defaultVehiclePaintDisplayTextureId` is independent UI metadata.
+
+### Gaps / evidence boundaries
+- Only six raw `VehiclePaint` payloads from GT-R 435169 were available for direct numerical comparison. The external 443-record / 93-car inventory is aggregate metadata and includes a shared paint ID used in a Veyron pack, but it does not supply raw chunks for a second vanilla vehicle in the inspected repository. Cross-vehicle raw comparison remains open.
+- `Display_Texture=0` is not proven null-safe globally; v1 rejects zero. No evidence requires embedding a duplicate swatch image inside the vehicle bundle when a valid game-shared UI image exists.
+- The `ColourGroup` secondary list is supported by schema and externally documented as a 0x28 structure with two paint handles and a group id, but its full serialized pointer/import allocation is not specified here. V1 keeps it empty; two-colour packs are a later extension.
+- The BND2 writer already rebuilds entry/import offsets and its `save(verify=True)` reopens output, but the current workflow is resource-preserving. No Genesys object append/array writer is implemented yet.
+
+No runtime code, generator, diagnostic hook or in-game test is part of this milestone. The next implementation step is schema-backed `genesys.py` constructors plus synthetic unit tests/read-back for both new resources; NFS13Fix runtime wiring is a separate coordinated change.
