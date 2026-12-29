@@ -213,6 +213,40 @@ La disposition est dérivée du sample à six paints (table primaire à `0x1C), 
 
 Le schéma indique que `VehicleColourPalette+0x14` est un pointeur vers tableau à éléments/pointeurs de type `0x010000000010E329` (Genesys `ColourGroup`), taille d'élément `0x28). Le reverse externe `47PADO47/nfs-mw` documente dans un groupe les handles de deux paints à `+0x0C) et `+0x14), et un group ID à `+0x24). Le format complet des allocations/import slots d'une ou plusieurs ColourGroup reste à valider indépendamment. Le constructeur v1 laisse `+0x18=0) et n'émet aucune ColourGroup.
 
+## 6.5 FieldSchema exact du PC retail — à utiliser dans TypeDatabase
+
+La relecture du chunk0 du GenesysType `0x0100000000002AA7` (HI et LO, 1024 octets) donne les types exacts suivants. Les types ne sont pas déduits seulement de la taille des champs :
+
+| Range / offset | Field hash | Type ResourceID | Size / alignment | Flags / storage |
+|---|---:|---|---|---|
+| `+0x10` | `0x98E122F0` DirtColour | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x20` | `0xA64332CE` DustColour | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x30` | `0x9DA3C1DC` | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x40` | `0xAFE77A43` | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x50` | `0x19F88A2D` | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x60` | `0xDA86606A` | `0x0000000028209F12` | `0x10 / 16` | inline |
+| `+0x70` | `0xED6F3C90` Display_Texture | `0x00000000B92285F2` | `0x4 / 4` | inline UniqueId |
+| `+0x74` | `0x655D3F5F` GameChangerID | `0x00000000B92285F2` | `0x4 / 4` | inline UniqueId |
+| `+0x78` | `0x4E616D65` Name | `0x00000000B92285F2` | `0x4 / 4` | inline UniqueId |
+| `+0x7C..+0x98` | eight distinct hashes | `0x00000000530A6D87` | each `0x4 / 4` | inline typed scalar |
+| `+0x9C` | `0x3CA4110C` PaintColour | `0x01000000000031F6` | `0x2 / 2` | inline enum-typed field |
+| `+0x9E` | literal field name `Type` (hash `0x54797065`) | `0x01000000000031F0` | `0x2 / 2` | inline enum-typed field |
+| `+0xA0` | `0xB7CC0017` ExpungeCityscape | `0x000000005246D78C` | `0x1 / 1` | inline byte |
+| `+0xA1` | `0x6A83DC34` (name not resolved) | `0x000000005246D78C` | `0x1 / 1` | inline byte |
+
+The 2-byte values `PaintColour` and `Type` are true enum-typed schema members with their own GenesysType imports; their serialized values 0/1 and 0..7 are not license to infer enum labels. A builder must preserve the template's valid values unless the enum schemas `0x01000000000031F6` and `0x01000000000031F0` have been parsed and their allowed enumerants proven.
+
+The eight scalar fields share a 4-byte type ResourceID `0x530A6D87` but have separate field hashes. The native loader maps them into eight different material-state slots. No readable field names or units have been established. A constructor that edits them must wait for type-name and shader-consumer analysis.
+
+The same schema-table inspection confirms the exact VehicleColourPalette fields:
+- `+0x0C`: `GameChangerID` hash `0x655D3F5F`, type `UniqueId` ResourceID `0xB92285F2`, size 4.
+- `+0x10`: primary paint array, type ResourceID `0xB3FE48A`, element size 8, flags `0x09` (pointer → array), count-property pointer `0x94` linking to object count byte `+0x19`.
+- `+0x14`: secondary ColourGroup array, type ResourceID `0x010000000010E329`, element size `0x28`, flags `0x19` (pointer → array → pointer), count-property pointer `0x78` linking to object count byte `+0x18`.
+- `+0x18`: secondary-group count byte; `+0x19`: primary-paint count byte.
+
+The one-paint palette layout in section 6.3 is consistent with those field flags/count links. The new builder must call `TypeDatabase.resolve_array_count_field` for both array fields and assert the resulting count-field offsets; it should not hardcode the count relationship without schema validation.
+
+
 ## 7. Contrat manifest proposé
 
 Exemple de champs requis pour la peinture par défaut :
