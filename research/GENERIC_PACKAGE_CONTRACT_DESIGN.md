@@ -510,3 +510,20 @@ The active Chameleon IDB now exposes stable names for the relevant native import
 - `sub_AD4810` at `0x00AD4810` → `BNDL_CompareResourceIDPair_AD4810`.
 
 These names improve navigation but do not change the manager-wide lookup contract or the requirement for collision-free full 64-bit package-owned ResourceIDs.
+
+## 2026-12-29 — Queue2 audio identity and unresolved-dependency gate before manifest v2
+
+This is evidence-only. It does **not** define or freeze manifest v2.
+
+- The NFS13Fix Queue2 audio keys are CRC values of `<VehicleId>_vehiclesound` and `<VehicleId>_competitorsound`. For the GT-R donor `435169`, the keys `0x642D499F` and `0xC5F44DA8` map to full BND2 ResourceIDs `0x00000000642D499F` and `0x00000000C5F44DA8`, each with BNDL `type_id=0x207 VehicleSound`.
+- The Queue2 lookup DWORD called `resourceType` in the hook signature is the ResourceID high32, not the BNDL `type_id`. Both sound-root IDs above have high32=0; the BNDL `type_id=0x207` is read from the resolved ResourceTable record and selects its handler.
+- The GT-R `VehicleSound` root `0x642D499F` imports five type `0x15` GenesysObject resources and three type `0x81` Wave resources. The competitor root `0xC5F44DA8` imports three type `0x15` resources. No type `0x80` Ginsu import is present in those two root records; Ginsu must not be added as a universal sound dependency based on registry presence alone.
+- A separate `Vehicle_Sound+0x10=0x226BE` scalar resolves to `ResourceID 0x01000000000226BE`, type `0x15`, stream 0 in `SOUND/METALCAR.BNDL`, requested by the MetalCar/TrafficData audio initializers. It is not the same Queue2 VehicleSound root key.
+- The existing mod example `ADDON_Skyline_V38_2000000100` carries duplicate donor-keyed VehicleSound ResourceIDs in its package BNDLs, while the custom CRC values derived from VehicleId `2000000100` are different (`0x5E16FEAF`, `0xFB107959`) and were absent as type-0x207 roots in the earlier filtered catalogue. The current hook therefore falls back to donor-derived audio keys for this example.
+- Those full ResourceIDs also occur in the vanilla donor bundle. The native Queue2 resolver is manager-wide (primary map then attached contexts), not scoped to the parent bundle; the current static evidence does not establish which duplicate record/context wins. A future contract must not silently equate key aliasing with package ownership.
+
+### Manifest v2 gate still open
+
+Before specifying generic `game_shared` versus `package_owned` audio declarations or finalizing v2 resource-routing rules, classify the 94 exact full ResourceIDs referenced by the GT-R graph's 235 unresolved imports per HI/LO variant. The previous 2,067-BNDL report filtered different low32 UniqueId values and source type 0x207, so it cannot classify these targets. `inspect_bndl_import_graph.py --resource-graph-report` now includes unresolved import targets, and `classify_resource_graph_unresolved_imports.py` produces the candidate classes; the actual full-root scan has not yet been run because the game BNDL root was not mounted in the analysis session.
+
+Do not infer a universal resource graph from the GT-R sample. Retain the full ResourceID, BNDL type_id, stream, target bundle locations, source-owner provenance, HI/LO variant and duplicate candidate records as separate fields.
