@@ -457,3 +457,27 @@ The detailed builder contract is now published in [`VEHICLE_PAINT_CONSTRUCTOR_SP
 - The BND2 writer already rebuilds entry/import offsets and its `save(verify=True)` reopens output, but the current workflow is resource-preserving. No Genesys object append/array writer is implemented yet.
 
 No runtime code, generator, diagnostic hook or in-game test is part of this milestone. The next implementation step is schema-backed `genesys.py` constructors plus synthetic unit tests/read-back for both new resources; NFS13Fix runtime wiring is a separate coordinated change.
+
+
+## 23. Cross-package 64-bit ResourceID isolation rule (2026-12-29)
+
+The native nested-import path makes ResourceID uniqueness a package-system invariant, not merely a local BNDL validation:
+
+- `sub_AD2AC0` resolves every serialized child import by calling `sub_AD0FD0` with the resource-manager object and the child's complete 64-bit ResourceID (low/high DWORDs). It does not pass or enforce the parent resource context.
+- `sub_AD0FD0` searches the manager's primary ResourceID map and then every attached bundle context. The matched context is returned as an output; it is not used to scope the search.
+- Therefore two independently loaded package graphs that publish the same full ResourceID can alias during child import fixup. This is a statically established possibility; no actual inter-ADDON collision has been demonstrated in the inspected data.
+
+### Normative package rule
+
+**Every `vehicle_owned` resource in an ADDON package must receive a deterministic full 64-bit ResourceID that is unique across every simultaneously installed/attached ADDON package and does not collide with any active game/shared ResourceID.** Uniqueness only within one HI/LO pair or one package is insufficient.
+
+1. Each package must have a stable, immutable canonical `packageId` (for example a normalized slug or UUID). A display name, mutable folder name or vehicle display label is not a sufficient identity source by itself.
+2. Each owned graph node must have a stable canonical local resource key. It must include enough provenance to distinguish separate logical resources (at minimum the source full ResourceID/type for REPLACE input, or a deterministic schema/semantic node key for FROM SCRATCH). Do not use stream placement alone as identity.
+3. Derive the new ResourceID deterministically from a versioned, domain-separated combination of `packageId` and the canonical local resource key. A cryptographic digest such as SHA-256 truncated to 64 bits is a candidate derivation, **not yet the released allocator algorithm**. The final numeric encoding must first respect any native ResourceID namespace/high-DWORD constraints established by the registry/type reverse.
+4. The allocator must validate the complete proposed package set against the installed game/global ResourceID catalog and every other ADDON package before serialization/publication. Any collision, ambiguous node identity or unresolved namespace rule must fail closed with a report; never silently reuse the conflicting ID or fall back to a donor ID.
+5. The same logical resource present in both HI and LO uses the same package ResourceID when the graph comparison proves it is the same logical node. HI-only and LO-only logical resources receive distinct deterministic IDs. Preserve stream placement and per-variant edges separately; do not merge the HI/LO graphs merely because an identity is shared.
+6. Rewrite serialized import targets and only schema-proven own-identity GCID/UniqueId fields through their separate typed mappings. A ResourceID is not interchangeable with a Genesys GameChangerID or an arbitrary UniqueId, and its low DWORD must not be copied into unrelated fields by numeric coincidence.
+7. `game_shared` resources retain their existing game ResourceIDs and are explicitly declared as shared dependencies; they are not reallocated as package-owned nodes. `unresolved` ownership blocks output when the resource is mandatory.
+8. The package catalog/report must record the allocator version, canonical packageId, source-node→target-ResourceID map, HI/LO correspondence, namespace policy, collision-check scope and any shared exceptions. Rebuilding the same package from the same inputs and allocator version must reproduce the same IDs.
+
+This requirement is a contract/design decision grounded in the manager-wide native lookup. It does not claim that the allocator, runtime package registry or context-aware resolver has been implemented. Do not start runtime changes or tests as a substitute for completing the static handler/namespace reverse.
