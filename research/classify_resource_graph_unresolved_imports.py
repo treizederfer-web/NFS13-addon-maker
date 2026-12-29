@@ -174,27 +174,28 @@ def _graph_unresolved_targets(
 
 def _classify_locations(
     target: dict[str, Any],
+    target_matches: list[dict[str, Any]],
     edges: list[dict[str, Any]],
     source_names: set[str],
 ) -> dict[str, Any]:
     rid = target["resource_id"]
     locations: dict[tuple[str, str, int], dict[str, Any]] = {}
 
-    for edge in edges:
-        if _resource_id(edge.get("target_resource_id"), "import edge target") != int(rid, 16):
-            continue
-        for match in edge.get("target_matches_in_scanned_bundles", []):
-            bundle = str(match.get("bundle", ""))
-            type_id = str(match.get("type_id", "<unknown>"))
-            stream = int(match.get("stream", 0))
-            category = _location_category(bundle, source_names)
-            key = (bundle, type_id, stream)
-            locations[key] = {
-                "bundle": bundle,
-                "type_id": type_id,
-                "stream": stream,
-                "category": category,
-            }
+    # Resource-table locations are authoritative for existence classification.
+    # Do not infer existence only from reverse import edges: a global resource
+    # can exist without any other bundle importing it.
+    for match in target_matches:
+        bundle = str(match.get("bundle", ""))
+        type_id = str(match.get("type_id", "<unknown>"))
+        stream = int(match.get("stream", 0))
+        category = _location_category(bundle, source_names)
+        key = (bundle, type_id, stream)
+        locations[key] = {
+            "bundle": bundle,
+            "type_id": type_id,
+            "stream": stream,
+            "category": category,
+        }
 
     values = list(locations.values())
     grouped: dict[str, list[dict[str, Any]]] = {
@@ -317,23 +318,38 @@ def classify_resource_graph_unresolved_imports(
     edges = import_catalog.get("edges")
     if not isinstance(edges, list):
         raise ValueError("global import catalogue edges must be an array")
-    edge_target_ids = {
-        str(edge.get("target_resource_id"))
-        for edge in edges
-        if isinstance(edge, dict)
-    }
-    missing_edge_targets = sorted(set(expected_ids) - edge_target_ids)
-    if missing_edge_targets:
+
+    # Require direct resource-table match coverage for all target IDs, including
+    # targets with no reverse import edges anywhere in the scanned BNDL root.
+    match_records = import_catalog.get("resource_graph_unresolved_import_target_matches")
+    if not isinstance(match_records, list):
         raise ValueError(
-            "global import catalogue did not include import edges for every unresolved "
-            f"ResourceID: {missing_edge_targets[:8]}"
+            "global import catalogue lacks direct resource-table matches for unresolved targets"
+        )
+    match_map: dict[str, list[dict[str, Any]]] = {}
+    for record in match_records:
+        if not isinstance(record, dict):
+            raise ValueError("unresolved target match record must be an object")
+        rid = f"0x{_resource_id(record.get('resource_id'), 'catalogue target match'):016X}"
+        matches = record.get("matches")
+        if not isinstance(matches, list):
+            raise ValueError(f"{rid}: direct target matches must be an array")
+        if rid in match_map:
+            raise ValueError(f"{rid}: duplicate direct target match record")
+        match_map[rid] = matches
+    if set(match_map) != set(expected_ids):
+        missing = sorted(set(expected_ids) - set(match_map))
+        extra = sorted(set(match_map) - set(expected_ids))
+        raise ValueError(
+            "global import catalogue direct target-match coverage is incomplete "
+            f"(missing={missing[:8]}, extra={extra[:8]})"
         )
 
     source_names = _source_pair_basenames(
         graph_metadata["source_vehicle_id"], source_bundle_names
     )
     resources = [
-        _classify_locations(target, edges, source_names)
+        _classify_locations(target, match_map[target["resource_id"]], edges, source_names)
         for _, target in sorted(targets.items())
     ]
 
