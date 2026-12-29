@@ -1,0 +1,282 @@
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from research.inspect_bndl_import_graph import build_import_catalog
+from research.classify_resource_graph_unresolved_imports import (
+    classify_resource_graph_unresolved_imports,
+)
+
+
+def make_bndl(resources, *, entry_offset=0x70):
+    table_end = entry_offset + len(resources) * 0x48
+    chunk0_parts = []
+    relative_offset = 0
+    rows = []
+    for resource in resources:
+        chunk0 = bytes(resource.get("chunk0", b""))
+        data_offset = relative_offset if chunk0 else 0
+        if chunk0:
+            chunk0_parts.append(chunk0)
+            relative_offset += len(chunk0)
+        rows.append({**resource, "chunk0": chunk0, "data_offset": data_offset})
+
+    chunk0_blob = b"".join(chunk0_parts)
+    total_size = table_end + len(chunk0_blob)
+    header = bytearray(entry_offset)
+    header[:4] = b"bnd2"
+    struct.pack_into(
+        "<HHIII", header, 4, 5, 1, total_size, len(resources), entry_offset
+    )
+    struct.pack_into("<4I", header, 0x14, table_end, 0, 0, 0)
+    struct.pack_into("<IQ", header, 0x24, 0, 0)
+
+    table = bytearray(len(resources) * 0x48)
+    for index, row in enumerate(rows):
+        offset = index * 0x48
+        struct.pack_into("<Q", table, offset, row["resource_id"])
+        struct.pack_into("<4I", table, offset + 0x08, len(row["chunk0"]), 0, 0, 0)
+        struct.pack_into("<4I", table, offset + 0x18, len(row["chunk0"]), 0, 0, 0)
+        struct.pack_into(
+            "<4I", table, offset + 0x28, row["data_offset"], 0, 0, 0
+        )
+        struct.pack_into(
+            "<2I", table, offset + 0x38,
+            row.get("import_offset", 0), row["type_id"],
+        )
+        struct.pack_into(
+            "<HBBI", table, offset + 0x40,
+            row.get("import_count", 0), 0, row.get("stream", 0), 0,
+        )
+    return bytes(header) + bytes(table) + chunk0_blob
+
+
+def owner_resource(resource_id, type_id, targets, *, stream=1, import_offset=0x10):
+    data = bytearray(import_offset + len(targets) * 16)
+    for index, target in enumerate(targets):
+        struct.pack_into(
+            "<QII", data, import_offset + index * 16,
+            target, 0x80000010 + index * 8, 0,
+        )
+    return {
+        "resource_id": resource_id,
+        "type_id": type_id,
+        "stream": stream,
+        "import_offset": import_offset,
+        "import_count": len(targets),
+        "chunk0": bytes(data),
+    }
+
+
+def plain_resource(resource_id, type_id, *, stream=0):
+    return {
+        "resource_id": resource_id,
+        "type_id": type_id,
+        "stream": stream,
+        "import_offset": 0,
+        "import_count": 0,
+        "chunk0": b"",
+    }
+
+
+def make_graph(targets):
+    def uses(variant, owner_type):
+        return [
+            {
+                "resource_id": f"0x{target:016X}",
+                "owner_resource_id": f"0x{(0x010000020000A000 + index):016X}",
+                "owner_type_id": owner_type,
+                "owner_stream": 0,
+                "owner_schema": None,
+                "offset": f"0x{0x70 + index * 4:X}",
+                "present_in_other_variant": False,
+                "other_variant_types": [],
+                "other_variant_type_names": [],
+            }
+            for index, target in enumerate(targets)
+        ]
+
+    return {
+        "profile": "pc-retail-typed-resource-graph-inspection-v3",
+        "source_vehicle_id": 435169,
+        "read_only": True,
+        "write_performed": False,
+        "variants": {
+            "HI": {
+                "nodes": [],
+                "unresolved_imports": (
+                    uses("HI", "0x106")[:2]
+                    + uses("HI", "0x015")[2:3]
+                    + uses("HI", "0x002")[3:]
+                ),
+            },
+            "LO": {
+                "nodes": [],
+                "unresolved_imports": (
+                    uses("LO", "0x106")[:2]
+                    + uses("LO", "0x015")[2:3]
+                    + uses("LO", "0x002")[3:]
+                ),
+            },
+        },
+    }
+
+
+class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
+    def test_exact_unresolved_targets_are_filtered_and_classified_by_location(self):
+        target_global = 0x0100000000001001
+        target_other_vehicle = 0x0100000000001002
+        target_mod_only = 0x0100000000001003
+        target_missing = 0x0100000000001004
+        targets = [
+            target_global,
+            target_other_vehicle,
+            target_mod_only,
+            target_missing,
+        ]
+        graph = make_graph(targets)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_pair = root / "VEHICLES"
+            source_pair.mkdir()
+            (source_pair / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
+                owner_resource(0x010000020000A100, 0x106, targets),
+            ]))
+            (root / "SOUND").mkdir()
+            (root / "SOUND" / "GLOBAL.BNDL").write_bytes(make_bndl([
+                plain_resource(target_global, 0x15, stream=0),
+            ]))
+            (source_pair / "VEH_122682_HI.BNDL").write_bytes(make_bndl([
+                plain_resource(target_other_vehicle, 0x051, stream=1),
+            ]))
+            (root / "mods" / "Fixture").mkdir(parents=True)
+            (root / "mods" / "Fixture" / "CUSTOM.BNDL").write_bytes(make_bndl([
+                plain_resource(target_mod_only, 0x015, stream=1),
+            ]))
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+
+            catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        self.assertEqual(catalog["summary"]["filtered_import_edges"], 4)
+        self.assertEqual(
+            catalog["filters"]["resource_graph_unresolved_import_target_ids"], 4
+        )
+        self.assertEqual(
+            catalog["filters"]["resource_graph_unresolved_import_target_resource_ids"],
+            [f"0x{target:016X}" for target in sorted(targets)],
+        )
+        self.assertTrue(
+            all(
+                edge["matched_unresolved_resource_graph_imports"]
+                for edge in catalog["edges"]
+            )
+        )
+        result = classify_resource_graph_unresolved_imports(graph, catalog)
+        resources = {item["resource_id"]: item for item in result["resources"]}
+
+        self.assertEqual(
+            resources[f"0x{target_global:016X}"]["ownership_classification"],
+            "game_shared_candidate",
+        )
+        self.assertEqual(
+            resources[f"0x{target_other_vehicle:016X}"]["ownership_classification"],
+            "package_owned_candidate",
+        )
+        self.assertEqual(
+            resources[f"0x{target_mod_only:016X}"]["ownership_classification"],
+            "mods_only_dependency",
+        )
+        self.assertEqual(
+            resources[f"0x{target_missing:016X}"]["ownership_classification"],
+            "missing_from_scanned_bndl_catalog",
+        )
+        self.assertEqual(
+            result["resource_graph_summary"]["unresolved_import_references_by_variant"],
+            {"HI": 4, "LO": 4},
+        )
+        self.assertEqual(
+            result["summary"]["classification_counts"],
+            {
+                "game_shared_candidate": 1,
+                "missing_from_scanned_bndl_catalog": 1,
+                "mods_only_dependency": 1,
+                "package_owned_candidate": 1,
+            },
+        )
+
+    def test_classifier_rejects_missing_exact_filter_coverage(self):
+        target = 0x0100000000002001
+        graph = make_graph([target])
+        catalog = {
+            "profile": "pc-retail-bndl-import-reference-catalog-v1",
+            "read_only": True,
+            "write_performed": False,
+            "filters": {
+                "resource_graph_unresolved_import_target_ids": 0,
+                "resource_graph_unresolved_import_target_resource_ids": [],
+            },
+            "summary": {
+                "bundle_files_found": 1,
+                "bundle_files_scanned": 1,
+                "bundle_files_skipped_non_pc": 0,
+                "bundle_or_resource_errors": 0,
+            },
+            "edges": [],
+        }
+        with self.assertRaisesRegex(ValueError, "exact full-ID coverage"):
+            classify_resource_graph_unresolved_imports(graph, catalog)
+
+    def test_classifier_rejects_scan_errors(self):
+        target = 0x0100000000002001
+        graph = make_graph([target])
+        catalog = {
+            "profile": "pc-retail-bndl-import-reference-catalog-v1",
+            "read_only": True,
+            "write_performed": False,
+            "filters": {
+                "resource_graph_unresolved_import_target_ids": 1,
+                "resource_graph_unresolved_import_target_resource_ids": [
+                    f"0x{target:016X}"
+                ],
+            },
+            "summary": {
+                "bundle_files_found": 1,
+                "bundle_files_scanned": 1,
+                "bundle_files_skipped_non_pc": 0,
+                "bundle_or_resource_errors": 1,
+            },
+            "edges": [],
+        }
+        with self.assertRaisesRegex(ValueError, "scan errors"):
+            classify_resource_graph_unresolved_imports(graph, catalog)
+
+    def test_preserves_distinct_hi_lo_target_sets(self):
+        hi_target = 0x0100000000003001
+        lo_target = 0x0100000000003002
+        graph = make_graph([hi_target])
+        graph["variants"]["LO"]["unresolved_imports"] = [
+            {
+                "resource_id": f"0x{lo_target:016X}",
+                "owner_resource_id": "0x010200010006A3E1",
+                "owner_type_id": "0x002",
+                "owner_stream": 0,
+                "offset": "0x14",
+            }
+        ]
+        # This test exercises graph parsing before the catalog coverage gate.
+        from research.classify_resource_graph_unresolved_imports import _graph_unresolved_targets
+        targets, metadata = _graph_unresolved_targets(graph)
+        self.assertEqual(set(targets), {hi_target, lo_target})
+        self.assertEqual(metadata["hi_only_target_ids"], [f"0x{hi_target:016X}"])
+        self.assertEqual(metadata["lo_only_target_ids"], [f"0x{lo_target:016X}"])
+
+
+if __name__ == "__main__":
+    unittest.main()
