@@ -295,7 +295,7 @@ def classify_resource_graph_unresolved_imports(
         raise ValueError("global BNDL scan skipped non-PC bundles; scan a PC-only BNDL root")
 
     targets, graph_metadata = _graph_unresolved_targets(graph)
-    expected_ids = sorted(targets)
+    expected_ids = [f"0x{rid:016X}" for rid in sorted(targets)]
     filters = import_catalog.get("filters", {})
     reported_ids = filters.get("resource_graph_unresolved_import_target_resource_ids")
     if not isinstance(reported_ids, list):
