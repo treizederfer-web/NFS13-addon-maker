@@ -327,3 +327,15 @@ Ne pas publier de package si un seul edge obligatoire est absent, si un handle p
 6. **ColourGroup / palettes bicolores : hors v1.** Seule la palette primaire à un élément est spécifiée ici.
 
 Aucune modification de `genesys.py` n'est faite par ce document. Aucune instrumentation, aucun test en jeu et aucun test de runtime intermédiaire ne sont requis à cette étape.
+
+
+## IDA names for native VehiclePaint evidence (29 December 2026)
+
+The current PC IDB uses the stable names below; the [complete Chameleon IDA register](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/IDA_SYMBOL_RENAME_REGISTER_2026-12-29.md) maps all previous labels and contains the proof references.
+
+- `sub_584EA0` (`0x00584EA0`) → `VehiclePaint_ValidateSelectionKey_584EA0`.
+- `sub_58EDD0` (`0x0058EDD0`) → `VehiclePaint_LoadMaterialState_58EDD0`.
+- `sub_585E30` (`0x00585E30`) → `VehiclePaint_UpdateMaterialState_585E30`.
+- `sub_58B9A0` (`0x0058B9A0`) → `VehiclePaint_ResolveSelectedPaint_58B9A0`.
+
+The historical label `sub_594560` is an interior code address in the containing function starting at `0x00593AC0`; it was deliberately left unrenamed and annotated in IDA.
