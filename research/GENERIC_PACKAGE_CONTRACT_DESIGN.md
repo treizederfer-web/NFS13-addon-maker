@@ -72,6 +72,24 @@ The graph engine should separate discovery, ownership classification, identity a
 - **addon_dependency:** optional future dependency on another versioned package; only after deterministic dependency resolution and lifetime ownership are implemented.
 - **unresolved:** unknown ownership, missing target or ambiguous semantics; blocks publication when mandatory.
 
+### Package-owned ResourceID isolation across concurrently loaded ADDONs
+
+The native child-import resolver is manager-wide: a child ResourceID can be resolved from the primary map or any attached resource context, without being restricted to the parent's package. Therefore, package-local uniqueness is insufficient.
+
+**Normative requirement:** every resource owned by an ADDON package must receive a deterministic full 64-bit ResourceID that is unique across every other package-owned resource that may be loaded/attached at the same time. The allocator must validate against the installed game's resource catalogue and all concurrently loadable ADDON package graphs before publication.
+
+Allocation contract:
+
+1. Use an immutable, canonical package identity (prefer an explicit stable package ID; a normalized slug plus vehicle ID may seed it, but display names are not identity).
+2. Derive each resource identity from a versioned, domain-separated deterministic function of the package identity and a stable logical resource key. Include the valid ResourceID namespace required by that resource family; do not assume BNDL `type_id`, ResourceID.high32, VehicleId, GameChangerID and other UniqueId values are interchangeable.
+3. A logical resource paired between HI and LO must retain the same full ResourceID in both variants. A genuinely variant-specific resource must have its own stable logical key and distinct identity. Keep HI and LO graphs separate; do not merge them to achieve identity reuse.
+4. Check the resulting full 64-bit IDs against native/game resources and every package-owned ID in the complete install/package catalogue. Detect duplicates before writing; fail closed or apply a deterministic, recorded collision-resolution procedure. Never resolve a collision by load order, by changing an existing package silently, or by borrowing a donor resource.
+5. Preserve `game_shared` ResourceIDs unchanged and record the explicit shared dependency. Do not allocate a private replacement merely because a shared node is imported by a package.
+6. Keep schema-proven own-identity GCID/UniqueId fields in their separate identity domains. Rewrite them only where schema semantics and graph evidence prove they are owned identity fields; do not blindly copy the ResourceID hash into them.
+7. Emit the package identity, allocator algorithm/version, logical-key→full-ResourceID mapping, collision-check scope and validation result in the conversion report.
+
+A hash-derived candidate alone is not proof of uniqueness: the global full-64-bit collision check is mandatory. The exact namespace pools and allocator implementation must follow the resource-family evidence; this contract does not authorize inventing an engine namespace or rewriting unresolved/shared identities.
+
 Never infer ownership from:
 - ResourceID low32 distance from vehicle ID;
 - a hard-coded list of sourceID offsets;
