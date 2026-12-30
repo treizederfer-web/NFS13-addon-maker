@@ -9,11 +9,12 @@ from research.audit_resource_graph_incoming_ownership import audit_incoming_owne
 
 NODE_A = "0x0000000000000101"
 NODE_B = "0x0000000000000102"
+NODE_C = "0x0000000000000103"
 UNRESOLVED = "0x0100000000000202"
 
 
 def _archive() -> dict:
-    ids = [NODE_A, NODE_B, UNRESOLVED]
+    ids = [NODE_A, NODE_B, NODE_C, UNRESOLVED]
     locations = {
         NODE_A: [
             {"bundle": "VEHICLES/VEH_435169_HI.BNDL", "resource_id": NODE_A, "type_id": "0x2", "stream": 0, "resource_table_index": 1},
@@ -68,15 +69,25 @@ def _archive() -> dict:
         "source_catalog_metadata": {
             "filters": {
                 "exact_target_resource_ids": ids,
-                "resource_graph_node_resource_ids": 2,
+                "resource_graph_node_resource_ids": 3,
                 "resource_graph_unresolved_import_target_ids": 1,
                 "resource_graph_unresolved_import_target_resource_ids": [UNRESOLVED],
-                "resource_graph_resource_ids": 3,
+                "resource_graph_resource_ids": 4,
             },
         },
         "target_matches_in_scanned_bundles_by_resource_id": locations,
-        "matched_resource_graph_nodes_by_resource_id": node_uses,
-        "matched_unresolved_imports_by_resource_id": {UNRESOLVED: [{"resource_id": UNRESOLVED}]},
+        # Provenance tables are keyed by distinct targets actually present in
+        # edges, including unresolved targets; NODE_C is a real graph node but
+        # deliberately has no incoming edge and therefore no table entry.
+        "matched_resource_graph_nodes_by_resource_id": {
+            **node_uses,
+            UNRESOLVED: [],
+        },
+        "matched_unresolved_imports_by_resource_id": {
+            NODE_A: [],
+            NODE_B: [],
+            UNRESOLVED: [{"resource_id": UNRESOLVED}],
+        },
         "edges": edges,
     }
 
@@ -95,7 +106,7 @@ class IncomingOwnershipAuditTests(unittest.TestCase):
         self.assertEqual(result["total_source_archive_edges"], 5)
         self.assertEqual(result["graph_node_incoming_edges"], 4)
         self.assertEqual(result["unresolved_target_edges_preserved_but_not_aggregated"], 1)
-        self.assertEqual(result["graph_node_targets_audited"], 2)
+        self.assertEqual(result["graph_node_targets_audited"], 3)
         self.assertEqual(result["distinct_source_resource_ids_to_graph_nodes"], 4)
         self.assertEqual(result["distinct_source_bundles_to_graph_nodes"], 4)
 
@@ -109,6 +120,13 @@ class IncomingOwnershipAuditTests(unittest.TestCase):
         target_b = next(item for item in audit["target_audits"] if item["resource_id"] == NODE_B)
         self.assertEqual(target_b["incoming_edge_count"], 1)
         self.assertEqual(target_b["incoming_reference_class"], "gt_r_vehicle_sources_only")
+
+        target_c = next(item for item in audit["target_audits"] if item["resource_id"] == NODE_C)
+        self.assertEqual(target_c["incoming_edge_count"], 0)
+        self.assertEqual(target_c["distinct_source_resource_count"], 0)
+        self.assertEqual(target_c["incoming_reference_class"], "no_incoming_reference_in_filtered_catalogue")
+        self.assertEqual(target_c["graph_node_uses"], [])
+        self.assertEqual(target_c["target_matches_in_scanned_bundles"], [])
 
     def test_rejects_archive_when_projection_edge_counts_do_not_reconcile(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
