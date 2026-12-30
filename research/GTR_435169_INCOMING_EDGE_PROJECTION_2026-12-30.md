@@ -115,17 +115,29 @@ Fichier généré : `gtr-435169-graph-incoming-edge-provenance-v1.json`
 
 Les compteurs correspondent exactement aux valeurs attendues et l'outil a terminé normalement. Le fichier est encore local : publier le JSON dans `treizederfer-web/dumps-and-other-files` sur `main`, puis fournir son URL pour l'inspection distante.
 
-## Feu vert pour suppression du raw 9 Go
+## Résultat publié et vérifié — feu vert pour suppression du raw
 
-Pas encore autorisé. Attendre que le JSON projeté soit publié puis vérifié :
-- source_filtered_edge_count == 167892 ;
-- graph_node_incoming_edge_count == 120002 ;
-- unresolved_import_target_incoming_edge_count == 47890 ;
-- total des deux catégories = 167892 ;
-- 335 IDs exacts dans les filtres source ;
-- provenance par cible et compteurs BNDL cohérents ;
-- zéro erreur et les champs d'import complets.
+Le JSON complet est publié dans `treizederfer-web/dumps-and-other-files` :
+`gtr-435169-graph-incoming-edge-provenance-v1.json`.
 
-Après vérification, le raw pourra être supprimé localement : le nouveau JSON contiendra les 167 892 arêtes détaillées, les tables de matches dédupliquées, les owners ResourceGraph, la provenance unresolved, les chemins BNDL et les métadonnées de scan. Le compact unresolved-only existant et les manifestes d'inspection restent à conserver comme artefacts indépendants.
+- Commit de publication : `a1a2bf2c78553144cc7f56e790596e0a74b20b24`.
+- Git blob distant : `fc892b7d8f9f7a26f69fa1a9dd9681ee940be95d`.
+- Taille : 63 815 284 octets.
+- SHA-256 : `42c00db9457ef03e3bfb35fbf4d0ca5adc0ccb68f802099cd33ecda084fffbd6`.
 
-Je donnerai explicitement le feu vert de suppression après cette vérification ; ne supprimer le raw avant.
+Vérification locale du clone publié :
+- JSON parsé sans erreur ;
+- read_only=true, write_performed=false ;
+- 167 892 arêtes : 120 002 vers 241 IDs de nœuds + 47 890 vers 94 imports unresolved ;
+- 335 ResourceID exacts uniques ;
+- 11 622 ResourceID sources distincts et 479 BNDL sources ;
+- source_catalog_metadata cohérente : 2 068/2 068 BNDL scannés, zéro erreur, 167 892 imports filtrés ;
+- les trois tables de provenance dédupliquées couvrent exactement toutes les cibles présentes dans les arêtes ;
+- target_low32 et target_match_count concordent avec les tables de provenance ;
+- tous les compteurs projection_summary se réconcilient ;
+- le Git blob local correspond au blob GitHub distant ; le SHA-256 correspond au résultat de génération.
+
+**FEU VERT : suppression locale autorisée uniquement pour**
+`gtr-435169-global-unresolved-import-catalog-v1.json` (raw d'environ 9 Go).
+
+Conserver impérativement le fichier compact complet publié ci-dessus, le compact unresolved-only déjà publié et les manifestes de fermeture/inspection. Ne pas supprimer le JSON complet de 63,8 MB. Aucun nouveau scan BNDL n'est nécessaire.
