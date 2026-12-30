@@ -154,3 +154,28 @@ the exact relative paths printed in the error.
 
 The full PC root scan is complete; the 94-target ownership classification remains
 pending until the two compact outputs above are generated and reviewed.
+
+
+## GT-R 435169 target payload results — 2026-12-30
+
+The published first-level target inspection is documented in
+`dumps-and-other-files/contexte/GTR_435169_TARGET_PAYLOAD_RESULTS_2026-12-30.md`.
+It inspected 94 target IDs / 239 ResourceTable copies / 18 BNDLs, hashing 326
+nonempty chunks (30,432,354 stored bytes; 48,147,440 uncompressed bytes) and reading
+1,528 outgoing imports.
+
+Among 70 duplicated targets, 44 have identical payload/import copies and 26 differ:
+13 Shader IDs differ between the three global SHADERS bundles, 7 BearEffect IDs differ
+between base GLOBALEFFECTS and e3 graphics mod, 4 Wave IDs differ between global
+stream 0 and vehicle-mod stream 2 copies, and 2 Texture IDs differ between base
+VEHICLETEX and Skyline V38 mod copies. This makes ResourceManager mount/precedence
+analysis essential before selecting a canonical copy.
+
+Those 1,528 outgoing imports introduce **286 new exact ResourceIDs**, with no overlap
+with the first 94, and 454 unique source-ID -> destination-ID pairs after deduplicating
+copies. The next tool is `research/inspect_resource_id_closure_layer.py`, which
+locates the 286 IDs in installed BNDL ResourceTables and inspects only matched resource
+copies; it carries a visited-ID set to avoid cycles. Latest Addon Maker main:
+`bc640b2971e1c213bf2528697439015a02fc1836`; CI runs 52715394051,
+52715461241, 52715617258, 52715650294 all succeeded. The user's first closure-layer
+run has not yet been performed.
