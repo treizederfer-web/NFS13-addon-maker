@@ -253,6 +253,48 @@ def _finalize_compact_catalog(
     summary = compact.get("summary")
     if not isinstance(summary, dict):
         raise ValueError("global import catalogue lacks summary")
+
+    # Preserve full-root totals under explicit names, then make the common
+    # filtered_import_edges fields describe the compact edges array in this file.
+    summary["full_scan_filtered_import_edges"] = summary.get("filtered_import_edges")
+    summary["full_scan_edges_resolved_in_scanned_root"] = summary.get(
+        "edges_resolved_in_scanned_root"
+    )
+    summary["full_scan_edges_unresolved_in_scanned_root"] = summary.get(
+        "edges_unresolved_in_scanned_root"
+    )
+    summary["filtered_import_edges_before_unresolved_compaction"] = edges_before
+    summary["filtered_import_edges"] = len(edges)
+
+    match_records = compact.get("resource_graph_unresolved_import_target_matches")
+    if not isinstance(match_records, list):
+        raise ValueError("catalogue lacks direct ResourceTable target-match records")
+    matches_by_id: dict[str, list[dict[str, Any]]] = {}
+    for record in match_records:
+        if not isinstance(record, dict):
+            raise ValueError("direct ResourceTable target-match record must be an object")
+        rid = f"0x{_rid(record.get('resource_id'), 'direct ResourceTable target match'):016X}"
+        matches = record.get("matches")
+        if not isinstance(matches, list):
+            raise ValueError(f"{rid}: direct ResourceTable matches must be an array")
+        matches_by_id[rid] = matches
+
+    resolved_edges = sum(
+        1 for edge in edges
+        if bool(matches_by_id.get(edge["target_resource_id"]))
+    )
+    unresolved_target_ids_with_edges = {
+        edge["target_resource_id"] for edge in edges
+    }
+    summary["edges_resolved_in_scanned_root"] = resolved_edges
+    summary["edges_unresolved_in_scanned_root"] = len(edges) - resolved_edges
+    summary["edges_with_multiple_target_candidates"] = sum(
+        1 for edge in edges
+        if len(matches_by_id.get(edge["target_resource_id"], [])) > 1
+    )
+    summary["resource_graph_unresolved_targets_with_import_edges"] = len(
+        unresolved_target_ids_with_edges
+    )
     summary["resource_graph_unresolved_target_edges_before_compaction"] = edges_before
     summary["resource_graph_unresolved_target_edges_after_compaction"] = len(edges)
 
