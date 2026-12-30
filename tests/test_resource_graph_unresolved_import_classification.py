@@ -17,6 +17,7 @@ from research.finalize_resource_graph_unresolved_imports import (
 from research.inspect_resource_graph_target_payloads import (
     inspect_resource_graph_target_payloads,
 )
+from research.inspect_resource_graph_target_payloads import _hash_chunk
 
 
 def make_bndl(resources, *, entry_offset=0x70, compressed=False):
@@ -682,6 +683,28 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             copies[0]["outgoing_imports"][0]["target_resource_id"],
             f"0x{nested:016X}",
         )
+
+    def test_chunk_hashing_streams_large_zlib_output_and_counts_trailing_bytes(self):
+        raw = (b"payload-block-" * 300_000)[:4_500_000]
+        stored = zlib.compress(raw) + b"TAIL"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "chunk.bin"
+            path.write_bytes(stored)
+            result = _hash_chunk(
+                path,
+                {
+                    "index": 2,
+                    "stored_size": len(stored),
+                    "uncompressed_size": len(raw),
+                    "file_offset": 0,
+                },
+                compressed=True,
+            )
+
+        self.assertEqual(result["stored_sha256"], __import__("hashlib").sha256(stored).hexdigest())
+        self.assertEqual(result["uncompressed_sha256"], __import__("hashlib").sha256(raw).hexdigest())
+        self.assertEqual(result["compression"], "zlib")
+        self.assertEqual(result["trailing_stored_bytes_after_zlib_eof"], 4)
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
