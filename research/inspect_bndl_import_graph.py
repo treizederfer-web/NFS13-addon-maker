@@ -358,6 +358,15 @@ def build_import_catalog(
     skipped_non_pc = 0
     resource_total = 0
 
+    # In the exact-target-only mode used by ResourceGraph scans, retaining every
+    # ResourceTable row in target_index is wasteful: only the graph's exact target
+    # IDs can be referenced by a selected edge or queried for direct presence.
+    # Preserve the historical full index for low32 report/source-type scans.
+    exact_target_index_only = bool(target_resource_ids) and not wanted_values and not source_types
+    target_index_filter = target_resource_ids if exact_target_index_only else None
+
+    # Pass 1: inventory paths and build a compact exact-target presence index.
+    # Keep only per-bundle metadata, not each bundle's full resource-table list.
     for path in paths:
         relative = path.relative_to(bndl_root).as_posix()
         try:
@@ -373,13 +382,15 @@ def build_import_catalog(
             "relative": relative,
             "endian": endian,
             "compressed": compressed,
-            "resources": resources,
         })
         resource_total += len(resources)
         for resource in resources:
-            target_index.setdefault(resource["resource_id"], []).append({
+            resource_id = resource["resource_id"]
+            if target_index_filter is not None and resource_id not in target_index_filter:
+                continue
+            target_index.setdefault(resource_id, []).append({
                 "bundle": relative,
-                "resource_id": f"0x{resource['resource_id']:016X}",
+                "resource_id": f"0x{resource_id:016X}",
                 "type_id": f"0x{resource['resource_type_id']:X}",
                 "stream": resource["stream"],
                 "resource_table_index": resource["index"],
@@ -389,8 +400,15 @@ def build_import_catalog(
     resources_with_imports = 0
     imported_resources_scanned = 0
 
+    # Pass 2: reopen one BNDL at a time to inspect imports. This bounds retained
+    # ResourceTable memory to one bundle instead of the entire installed game.
     for bundle in bundle_records:
-        for resource in bundle["resources"]:
+        try:
+            _endian, _compressed, resources = _read_bundle_header_and_table(bundle["path"])
+        except ValueError as exc:
+            errors.append({"bundle": bundle["relative"], "error": str(exc)})
+            continue
+        for resource in resources:
             if not resource["import_count"]:
                 continue
             source_type = resource["resource_type_id"]
@@ -585,10 +603,11 @@ def main() -> int:
             target_resource_ids=target_ids,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(
-            json.dumps(catalog, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        # json.dump streams encoder chunks to the file. Avoid building a second
+        # full-size JSON string in memory for large installed-game catalogues.
+        with args.output.open("w", encoding="utf-8", newline="\n") as output:
+            json.dump(catalog, output, indent=2, ensure_ascii=False)
+            output.write("\n")
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
