@@ -122,6 +122,7 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
     distinct_edge_target_ids: set[int] = set()
     distinct_source_ids: set[int] = set()
     distinct_source_bundles: set[str] = set()
+    edge_field_names: set[str] = set()
     edges_seen = False
 
     try:
@@ -225,6 +226,7 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
                         # Normalize the full ID but preserve all other scanner fields verbatim.
                         edge_projection["target_resource_id"] = target_key
                         edge_projection["source_resource_id"] = f"0x{source_id:016X}"
+                        edge_field_names.update(edge_projection)
                         edge_writer.write(
                             json.dumps(edge_projection, ensure_ascii=False, separators=(",", ":"))
                         )
@@ -290,12 +292,7 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
         "target_match_tables_deduplicated": len(target_matches),
         "node_provenance_tables_deduplicated": len(graph_node_uses),
         "unresolved_provenance_tables_deduplicated": len(unresolved_target_uses),
-        "edge_fields_preserved": sorted([
-            "source_bundle", "source_resource_id", "source_type_id", "source_stream",
-            "import_index", "raw_offset", "offset", "raw_offset_high_bit", "padding",
-            "target_resource_id", "target_low32", "target_match_count",
-            "target_resolved_in_scan", "matched_report_uses"
-        ]),
+        "edge_fields_preserved": sorted(edge_field_names),
         "read_only": True,
         "write_performed": False,
     }
