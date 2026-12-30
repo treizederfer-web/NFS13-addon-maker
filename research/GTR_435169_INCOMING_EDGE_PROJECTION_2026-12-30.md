@@ -1,5 +1,24 @@
 # GT-R 435169 — projection complète des références entrantes du ResourceGraph (30 décembre 2026)
 
+## Correction de lancement depuis un répertoire externe (30 décembre 2026)
+
+La première exécution par PowerShell a révélé que le script importait
+`research.finalize_resource_graph_unresolved_imports` sans ajouter au préalable
+la racine du dépôt à `sys.path`. Quand le script est lancé par chemin absolu depuis
+un dossier de travail extérieur au dépôt, Python place le dossier `research/`
+dans `sys.path[0]`, mais pas son parent : l'import du package `research` échoue.
+
+Le script calcule maintenant `REPO_ROOT = Path(__file__).resolve().parents[1]`
+et l'insère dans `sys.path` avant l'import partagé. Un test de non-régression
+lance le véritable CLI dans un sous-processus dont le répertoire courant est un
+dossier temporaire extérieur au dépôt.
+
+Validation CI après les corrections de code : run `52734728404`, commit
+`5da28a65e89f3b795e16110681fe2ba4221a5b65`, job `unittest` réussi,
+**152 tests réussis**, dont `test_cli_runs_from_working_directory_outside_repository`.
+Le compileall Python est également passé. Le lancement par chemin absolu ne
+requiert donc pas de se placer dans la racine du dépôt.
+
 ## Pourquoi le catalogue brut doit encore être conservé
 
 Le scan PC initial a filtré 167 892 arêtes d'import vers les 335 ResourceID du ResourceGraph GT-R :
