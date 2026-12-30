@@ -13,8 +13,13 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from research.finalize_resource_graph_unresolved_imports import (
     _StreamingJSONReader,
