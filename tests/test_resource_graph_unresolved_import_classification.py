@@ -11,6 +11,7 @@ from research.classify_resource_graph_unresolved_imports import (
 from research.finalize_resource_graph_unresolved_imports import (
     compact_catalog_to_unresolved_targets,
     finalize,
+    finalize_from_catalogue_path,
 )
 
 
@@ -543,15 +544,50 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             [f"0x{target:016X}"],
         )
         self.assertEqual(
-            compact["summary"]["filtered_import_edges_before_unresolved_compaction"],
+            compact["summary"]["resource_graph_unresolved_target_edges_before_compaction"],
             2,
         )
-        self.assertEqual(compact["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            compact["summary"]["resource_graph_unresolved_target_edges_after_compaction"],
+            1,
+        )
+        self.assertEqual(compact["compaction"]["edge_projection"], [
+            "target_resource_id", "source_bundle", "source_type_id"
+        ])
         self.assertEqual(
             classification["summary"]["classification_counts"],
             {"game_shared_candidate": 1},
         )
         self.assertEqual(source_paths[0], "VEHICLES/VEH_435169_HI.BNDL")
+
+        # The CLI path must stream the same raw JSON instead of loading the
+        # complete full-root catalogue into memory.
+        with tempfile.TemporaryDirectory() as temp:
+            catalogue_path = Path(temp) / "large-catalogue.json"
+            full_catalog["edges"][0]["synthetic_verbose_payload"] = {
+                "debug_provenance": ["x" * 1000 for _ in range(20)]
+            }
+            catalogue_path.write_text(json.dumps(full_catalog), encoding="utf-8")
+            streamed_compact, streamed_classification, streamed_sources = (
+                finalize_from_catalogue_path(
+                    graph,
+                    catalogue_path,
+                    source_bundle_paths=[
+                        "VEHICLES/VEH_435169_HI.BNDL",
+                        "VEHICLES/VEH_435169_LO.BNDL",
+                    ],
+                )
+            )
+        self.assertEqual(len(streamed_compact["edges"]), 1)
+        self.assertEqual(
+            set(streamed_compact["edges"][0]),
+            {"target_resource_id", "source_bundle", "source_type_id"},
+        )
+        self.assertEqual(
+            streamed_classification["summary"]["classification_counts"],
+            {"game_shared_candidate": 1},
+        )
+        self.assertEqual(streamed_sources, source_paths)
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
