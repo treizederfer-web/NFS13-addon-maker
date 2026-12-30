@@ -158,6 +158,10 @@ class BndlImportGraphTests(unittest.TestCase):
             )
 
         self.assertEqual(result["summary"]["bundle_files_scanned"], 2)
+        self.assertEqual(
+            result["discovered_bundle_paths"],
+            ["A.BNDL", "OTHER/B.BNDL"],
+        )
         self.assertEqual(result["summary"]["filtered_import_edges"], 3)
         edge = next(
             item for item in result["edges"]
