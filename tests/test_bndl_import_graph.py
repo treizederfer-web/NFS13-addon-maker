@@ -323,8 +323,8 @@ class BndlImportGraphTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / "OWNER.BNDL").write_bytes(make_bndl([
-                owner,
+            (root / "OWNER.BNDL").write_bytes(make_bndl([owner]))
+            (root / "TARGETS.BNDL").write_bytes(make_bndl([
                 plain_resource(hi_id, 0x303, stream=2),
                 plain_resource(lo_id, 0x106, stream=0),
                 plain_resource(low32_alias, 0x303, stream=1),
@@ -353,6 +353,14 @@ class BndlImportGraphTests(unittest.TestCase):
             "LO",
         )
         self.assertTrue(by_id[f"0x{hi_id:016X}"]["target_resolved_in_scan"])
+        self.assertEqual(
+            by_id[f"0x{hi_id:016X}"]["target_matches_in_scanned_bundles"][0]["bundle"],
+            "TARGETS.BNDL",
+        )
+        self.assertEqual(
+            result["summary"]["resource_table_entries_scanned"],
+            4,
+        )
 
     def test_resource_graph_requires_read_only_v3_metadata(self):
         graph = {
