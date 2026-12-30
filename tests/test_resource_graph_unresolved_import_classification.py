@@ -8,6 +8,10 @@ from research.inspect_bndl_import_graph import build_import_catalog
 from research.classify_resource_graph_unresolved_imports import (
     classify_resource_graph_unresolved_imports,
 )
+from research.finalize_resource_graph_unresolved_imports import (
+    compact_catalog_to_unresolved_targets,
+    finalize,
+)
 
 
 def make_bndl(resources, *, entry_offset=0x70):
@@ -485,6 +489,69 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
         resource = result["resources"][0]
         self.assertEqual(resource["incoming_import_edge_count"], 0)
         self.assertEqual(resource["ownership_classification"], "game_shared_candidate")
+
+    def test_compactor_removes_graph_node_edges_but_preserves_unresolved_target_analysis(self):
+        target = 0x0100000000005001
+        graph_node = 0x0100000000005002
+        graph = make_graph([target])
+        graph["variants"]["HI"]["nodes"] = [{
+            "resource_id": f"0x{graph_node:016X}",
+            "type_id": "0x106",
+            "stream": 0,
+            "schema": None,
+            "depth_from_root": 1,
+        }]
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vehicle = root / "VEHICLES"
+            vehicle.mkdir()
+            (vehicle / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
+                owner_resource(0x010000020000A100, 0x106, [graph_node, target]),
+            ]))
+            (vehicle / "VEH_435169_LO.BNDL").write_bytes(make_bndl([]))
+            sound = root / "SOUND"
+            sound.mkdir()
+            (sound / "GLOBAL.BNDL").write_bytes(make_bndl([
+                plain_resource(target, 0x015, stream=0),
+            ]))
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            full_catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        self.assertEqual(full_catalog["summary"]["filtered_import_edges"], 2)
+        compact, classification, source_paths = finalize(
+            graph,
+            full_catalog,
+            source_bundle_paths=[
+                "VEHICLES/VEH_435169_HI.BNDL",
+                "VEHICLES/VEH_435169_LO.BNDL",
+            ],
+        )
+
+        self.assertEqual(len(full_catalog["edges"]), 2)
+        self.assertEqual(len(compact["edges"]), 1)
+        self.assertEqual(
+            compact["edges"][0]["target_resource_id"],
+            f"0x{target:016X}",
+        )
+        self.assertEqual(
+            compact["filters"]["exact_target_resource_ids"],
+            [f"0x{target:016X}"],
+        )
+        self.assertEqual(
+            compact["summary"]["filtered_import_edges_before_unresolved_compaction"],
+            2,
+        )
+        self.assertEqual(compact["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            classification["summary"]["classification_counts"],
+            {"game_shared_candidate": 1},
+        )
+        self.assertEqual(source_paths[0], "VEHICLES/VEH_435169_HI.BNDL")
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
