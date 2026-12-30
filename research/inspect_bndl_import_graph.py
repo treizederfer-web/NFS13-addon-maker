@@ -227,10 +227,33 @@ def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str,
         data_offsets = struct.unpack_from(endian + "4I", table, off + 0x28)
         import_offset, type_id = struct.unpack_from(endian + "2I", table, off + 0x38)
         import_count, resource_flags, stream = struct.unpack_from(endian + "HBB", table, off + 0x40)
+        chunks = []
+        for chunk_index in range(4):
+            uncompressed_size = us_words[chunk_index] & SIZE_MASK
+            stored_size = cs_words[chunk_index] & SIZE_MASK
+            data_offset = data_offsets[chunk_index]
+            file_offset = chunk_offsets[chunk_index] + data_offset if stored_size else None
+            if stored_size and (file_offset is None or file_offset + stored_size > file_size):
+                raise ValueError(
+                    f"resource {resource_id:#018x}: chunk {chunk_index} extends beyond file size"
+                )
+            if stored_size == 0 and uncompressed_size != 0:
+                raise ValueError(
+                    f"resource {resource_id:#018x}: chunk {chunk_index} has "
+                    f"uncompressed size {uncompressed_size} but no stored bytes"
+                )
+            chunks.append({
+                "index": chunk_index,
+                "uncompressed_size": uncompressed_size,
+                "stored_size": stored_size,
+                "data_offset": data_offset,
+                "file_offset": file_offset,
+            })
         resources.append({
             "index": index,
             "resource_id": resource_id,
             "resource_type_id": type_id,
+            "resource_flags": resource_flags,
             "stream": stream,
             "import_offset": import_offset,
             "import_count": import_count,
@@ -238,6 +261,7 @@ def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str,
             "chunk0_stored_size": cs_words[0] & SIZE_MASK,
             "chunk0_data_offset": data_offsets[0],
             "chunk0_file_offset": chunk_offsets[0] + data_offsets[0],
+            "chunks": chunks,
         })
     return endian, bool(flags & F_COMPRESSED), resources
 
