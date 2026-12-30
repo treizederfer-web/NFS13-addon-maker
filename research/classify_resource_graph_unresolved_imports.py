@@ -417,8 +417,8 @@ def classify_resource_graph_unresolved_imports(
         raise ValueError(
             "choose either source_bundle_names or source_bundle_paths, not both"
         )
-    discovered_paths = _discovered_bundle_paths(import_catalog, summary)
     source_paths = _source_pair_paths(source_bundle_paths)
+    discovered_paths = _discovered_bundle_paths(import_catalog, summary)
     if source_paths:
         missing_paths = sorted(source_paths - discovered_paths)
         if missing_paths:
