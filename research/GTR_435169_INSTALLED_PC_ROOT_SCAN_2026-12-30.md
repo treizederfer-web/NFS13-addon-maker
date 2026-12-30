@@ -105,3 +105,52 @@ The full 2,068-BNDL scan is complete. However, the 94-target final classificatio
 yet been generated or reviewed. Do not assign game-shared/package-owned/mods-only/missing
 ownership classes until the finalizer produces both compact catalogue and classification
 outputs and their contents are checked.
+
+
+## Follow-up — 9 GB raw catalogue and streaming finalizer (2026-12-30)
+
+The user reports the raw file is approximately 9 GB. This is the full verbose scanner
+catalogue and contains 167,892 filtered edge objects, with repeated graph / identity /
+match provenance data on each edge. It is expected to be large for this un-compacted
+scan output. Keep it; do not delete, move, or regenerate it before classification.
+
+A normal full-file json.loads/json.load is not viable for the user's memory limits.
+The finalizer now reads the top-level JSON incrementally and decodes one edge object at
+a time. For each of the 94 exact unresolved full ResourceIDs, it retains only the three
+fields used by the classifier:
+- target_resource_id
+- source_bundle
+- source_type_id
+
+All verbose edge provenance remains intact in the original 9 GB file. The compact
+catalogue and final classification are much smaller. Direct ResourceTable target-match
+records and complete discovered_bundle_paths remain preserved for ownership and source
+path checks.
+
+Finalizer streaming implementation:
+- latest main commit: e2de6f23d23feb976e2c96a8ec3ec642019c2eff
+- finalizer blob: a1923ec0c83212e2534b35ba297fa80745acc0ea
+- streaming compaction test blob: 76b289561f5de29a48dc429f024feaf26728e5da
+- CI run 52710461109: success (140 tests including streaming fixture).
+
+Resume after updating local clone to latest main. Do not rerun the BNDL scanner:
+```powershell
+$root = "D:\EA\Tools\NFS13-Addon-Maker-v0.2.0a3\nfs13-addon-maker"
+git -C "$root" pull origin main
+$kit = "D:\EA\mw2012-research\addon_cars\GTR-435169-Full-PC-BNDL-Scan-Kit\gtr_435169_full_root_scan_kit"
+$out = Join-Path $kit "gtr-435169-installed-scan"
+
+py -3.11 "$root\research\finalize_resource_graph_unresolved_imports.py" `
+  --resource-graph-report (Join-Path $kit "gtr-435169-resource-graph-v3.json") `
+  --global-import-report (Join-Path $out "gtr-435169-global-unresolved-import-catalog-v1.json") `
+  --output-catalog (Join-Path $out "gtr-435169-global-unresolved-import-catalog-unresolved-only-v1.json") `
+  --output-classification (Join-Path $out "gtr-435169-unresolved-import-classification-v1.json")
+```
+
+The finalizer streams the raw catalogue and does not create another copy of the full
+file. It auto-selects unique native HI/LO source paths outside mods. If it reports
+ambiguous native candidates, pass two explicit --source-bundle-path arguments using
+the exact relative paths printed in the error.
+
+The full PC root scan is complete; the 94-target ownership classification remains
+pending until the two compact outputs above are generated and reviewed.
