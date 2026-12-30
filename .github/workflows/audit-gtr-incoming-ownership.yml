@@ -1,4 +1,5 @@
 name: GT-R incoming ownership audit
+# Re-run this workflow when the audit pipeline definition changes.
 
 on:
   push:
