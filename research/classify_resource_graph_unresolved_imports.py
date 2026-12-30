@@ -209,6 +209,35 @@ def _graph_unresolved_targets(
     return targets, metadata
 
 
+
+def _discovered_bundle_paths(import_catalog: dict[str, Any], summary: dict[str, Any]) -> set[str]:
+    raw_paths = import_catalog.get("discovered_bundle_paths")
+    if not isinstance(raw_paths, list):
+        raise ValueError(
+            "global import catalogue lacks discovered_bundle_paths; rescan with the updated "
+            "inspect_bndl_import_graph.py before classifying ownership"
+        )
+    expected_count = summary.get("bundle_files_found")
+    if not isinstance(expected_count, int) or len(raw_paths) != expected_count:
+        raise ValueError(
+            "global import catalogue discovered_bundle_paths is incomplete or inconsistent "
+            "with bundle_files_found"
+        )
+
+    normalized: list[str] = []
+    for index, value in enumerate(raw_paths):
+        if not isinstance(value, str):
+            raise ValueError(
+                f"discovered_bundle_paths[{index}] must be a relative BNDL path string"
+            )
+        normalized.extend(_source_pair_paths([value]))
+    if len(set(normalized)) != len(normalized):
+        raise ValueError(
+            "global import catalogue contains duplicate BNDL paths after case normalization"
+        )
+    return set(normalized)
+
+
 def _classify_locations(
     target: dict[str, Any],
     target_matches: list[dict[str, Any]],
@@ -388,13 +417,38 @@ def classify_resource_graph_unresolved_imports(
         raise ValueError(
             "choose either source_bundle_names or source_bundle_paths, not both"
         )
+    discovered_paths = _discovered_bundle_paths(import_catalog, summary)
     source_paths = _source_pair_paths(source_bundle_paths)
     if source_paths:
+        missing_paths = sorted(source_paths - discovered_paths)
+        if missing_paths:
+            raise ValueError(
+                "explicit source bundle paths were not found in the scanned BNDL root: "
+                f"{missing_paths}"
+            )
         source_names: set[str] = set()
+        source_pair_match_mode = "exact_relative_paths"
     else:
         source_names = _source_pair_basenames(
             graph_metadata["source_vehicle_id"], source_bundle_names
         )
+        for source_name in sorted(source_names):
+            candidates = sorted(
+                path for path in discovered_paths
+                if PurePosixPath(path).name.casefold() == source_name
+            )
+            if len(candidates) != 1:
+                raise ValueError(
+                    f"source BNDL basename {source_name!r} matches {len(candidates)} "
+                    f"scanned paths: {candidates[:8]}; pass --source-bundle-path for "
+                    "the exact HI and LO paths relative to --bndl-root"
+                )
+            if "mods" in PurePosixPath(candidates[0]).parts:
+                raise ValueError(
+                    f"source BNDL basename {source_name!r} resolves only under a mods path; "
+                    "pass the exact native source paths with --source-bundle-path"
+                )
+        source_pair_match_mode = "unique_basename_compatibility"
     resources = [
         _classify_locations(
             target,
@@ -420,6 +474,8 @@ def classify_resource_graph_unresolved_imports(
         "global_import_profile": import_catalog["profile"],
         "source_bundle_basenames": sorted(source_names),
         "source_bundle_paths": sorted(source_paths),
+        "source_pair_match_mode": source_pair_match_mode,
+        "discovered_bundle_path_count": len(discovered_paths),
         "resource_graph_summary": graph_metadata,
         "global_scan_summary": summary,
         "summary": {
@@ -451,8 +507,8 @@ def main() -> int:
         action="append",
         default=[],
         help=(
-            "Legacy exact source HI/LO BNDL basename; repeat to override "
-            "VEH_<id>_HI/LO defaults. Ambiguous when duplicate basenames exist."
+            "Legacy source HI/LO BNDL basename; accepted only when each basename "
+            "occurs at exactly one path in the complete scan. Prefer --source-bundle-path."
         ),
     )
     parser.add_argument(
