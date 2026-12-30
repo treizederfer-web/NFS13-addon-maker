@@ -15,9 +15,10 @@ from research.finalize_resource_graph_unresolved_imports import (
     finalize_from_catalogue_path,
 )
 from research.inspect_resource_graph_target_payloads import (
+    _hash_chunk,
+    _write_json,
     inspect_resource_graph_target_payloads,
 )
-from research.inspect_resource_graph_target_payloads import _hash_chunk
 
 
 def make_bndl(resources, *, entry_offset=0x70, compressed=False):
@@ -705,6 +706,14 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
         self.assertEqual(result["uncompressed_sha256"], __import__("hashlib").sha256(raw).hexdigest())
         self.assertEqual(result["compression"], "zlib")
         self.assertEqual(result["trailing_stored_bytes_after_zlib_eof"], 4)
+
+    def test_target_payload_json_writer_uses_valid_newline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "inspection.json"
+            _write_json(path, {"ok": True, "count": 94})
+            raw = path.read_bytes()
+            self.assertTrue(raw.endswith(b"\\n"))
+            self.assertEqual(json.loads(raw), {"ok": True, "count": 94})
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
