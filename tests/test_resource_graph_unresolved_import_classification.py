@@ -126,7 +126,7 @@ def make_graph(targets):
 
 class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
     def test_exact_source_paths_do_not_capture_same_basename_archived_mod_copies(self):
-        target = 0x010000000000426D6
+        target = 0x01000000000426D6
         graph = make_graph([target])
 
         with tempfile.TemporaryDirectory() as temp:
@@ -189,7 +189,7 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
         )
 
     def test_exact_source_path_match_still_detects_source_pair_presence_conflict(self):
-        target = 0x010000000000426D7
+        target = 0x01000000000426D7
         graph = make_graph([target])
 
         with tempfile.TemporaryDirectory() as temp:
@@ -250,12 +250,18 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
                 {"resource_id": f"0x{target:016X}", "matches": []}
             ],
         }
-        with self.assertRaisesRegex(ValueError, "normalized relative BNDL paths"):
-            classify_resource_graph_unresolved_imports(
-                graph,
-                catalog,
-                source_bundle_paths=["../GTR_EGOIST/VEH_435169_HI.BNDL"],
-            )
+        for invalid_path in (
+            "../GTR_EGOIST/VEH_435169_HI.BNDL",
+            "/GTR_EGOIST/VEH_435169_HI.BNDL",
+            "C:/Game/GTR_EGOIST/VEH_435169_HI.BNDL",
+        ):
+            with self.subTest(path=invalid_path):
+                with self.assertRaisesRegex(ValueError, "normalized relative BNDL paths"):
+                    classify_resource_graph_unresolved_imports(
+                        graph,
+                        catalog,
+                        source_bundle_paths=[invalid_path],
+                    )
 
     def test_exact_unresolved_targets_are_filtered_and_classified_by_location(self):
         target_global = 0x0100000000001001
