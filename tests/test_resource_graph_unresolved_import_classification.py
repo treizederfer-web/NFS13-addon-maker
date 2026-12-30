@@ -125,6 +125,138 @@ def make_graph(targets):
 
 
 class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
+    def test_exact_source_paths_do_not_capture_same_basename_archived_mod_copies(self):
+        target = 0x010000000000426D6
+        graph = make_graph([target])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_dir = root / "GTR_EGOIST"
+            source_dir.mkdir()
+            (source_dir / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
+                owner_resource(0x010000020000A100, 0x106, [target]),
+            ]))
+            (source_dir / "VEH_435169_LO.BNDL").write_bytes(make_bndl([]))
+
+            archived_copy = root / "Nissan Skyline 2027" / "Vehicle files"
+            archived_copy.mkdir(parents=True)
+            (archived_copy / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
+                plain_resource(target, 0x001, stream=0),
+            ]))
+            (archived_copy / "VEH_435169_LO.BNDL").write_bytes(make_bndl([
+                plain_resource(target, 0x001, stream=0),
+            ]))
+
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        result = classify_resource_graph_unresolved_imports(
+            graph,
+            catalog,
+            source_bundle_paths=[
+                "GTR_EGOIST/VEH_435169_HI.BNDL",
+                "GTR_EGOIST/VEH_435169_LO.BNDL",
+            ],
+        )
+        resource = result["resources"][0]
+        self.assertEqual(resource["ownership_classification"], "package_owned_candidate")
+        categories = {
+            location["bundle"]: location["category"]
+            for location in resource["target_locations"]
+        }
+        self.assertEqual(
+            categories["Nissan Skyline 2027/Vehicle files/VEH_435169_HI.BNDL"],
+            "other_vehicle",
+        )
+        self.assertEqual(
+            categories["Nissan Skyline 2027/Vehicle files/VEH_435169_LO.BNDL"],
+            "other_vehicle",
+        )
+        self.assertNotIn(
+            "source_pair",
+            categories.values(),
+        )
+        self.assertEqual(
+            result["source_bundle_paths"],
+            [
+                "gtr_egoist/veh_435169_hi.bndl",
+                "gtr_egoist/veh_435169_lo.bndl",
+            ],
+        )
+
+    def test_exact_source_path_match_still_detects_source_pair_presence_conflict(self):
+        target = 0x010000000000426D7
+        graph = make_graph([target])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_dir = root / "GTR_EGOIST"
+            source_dir.mkdir()
+            (source_dir / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
+                owner_resource(0x010000020000A100, 0x106, [target]),
+                plain_resource(target, 0x001, stream=0),
+            ]))
+            (source_dir / "VEH_435169_LO.BNDL").write_bytes(make_bndl([]))
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+        result = classify_resource_graph_unresolved_imports(
+            graph,
+            catalog,
+            source_bundle_paths=[
+                "GTR_EGOIST/VEH_435169_HI.BNDL",
+                "GTR_EGOIST/VEH_435169_LO.BNDL",
+            ],
+        )
+        resource = result["resources"][0]
+        self.assertEqual(
+            resource["ownership_classification"],
+            "source_pair_presence_conflict",
+        )
+        self.assertEqual(
+            resource["target_locations"][0]["category"],
+            "source_pair",
+        )
+
+    def test_source_bundle_paths_reject_parent_traversal(self):
+        target = 0x010000000000426D8
+        graph = make_graph([target])
+        catalog = {
+            "profile": "pc-retail-bndl-import-reference-catalog-v1",
+            "read_only": True,
+            "write_performed": False,
+            "filters": {
+                "resource_graph_unresolved_import_target_ids": 1,
+                "resource_graph_unresolved_import_target_resource_ids": [
+                    f"0x{target:016X}"
+                ],
+            },
+            "summary": {
+                "bundle_files_found": 1,
+                "bundle_files_scanned": 1,
+                "bundle_files_skipped_non_pc": 0,
+                "bundle_or_resource_errors": 0,
+            },
+            "edges": [],
+            "resource_graph_unresolved_import_target_matches": [
+                {"resource_id": f"0x{target:016X}", "matches": []}
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "normalized relative BNDL paths"):
+            classify_resource_graph_unresolved_imports(
+                graph,
+                catalog,
+                source_bundle_paths=["../GTR_EGOIST/VEH_435169_HI.BNDL"],
+            )
+
     def test_exact_unresolved_targets_are_filtered_and_classified_by_location(self):
         target_global = 0x0100000000001001
         target_other_vehicle = 0x0100000000001002
