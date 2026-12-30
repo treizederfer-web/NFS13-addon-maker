@@ -10,7 +10,6 @@ all-resource import graph, and it keeps the previously visited ID set to avoid c
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import sys
@@ -30,7 +29,6 @@ from research.inspect_resource_graph_target_payloads import (
 )
 
 PLATFORM_NON_PC_PREFIX = "platform "
-CHUNK_COUNT = 4
 
 
 def _load_object(path: Path) -> dict[str, Any]:
@@ -185,6 +183,7 @@ def inspect_next_resource_id_closure_layer(
     uncompressed_bytes_hashed = 0
     outgoing_reference_count = 0
     outgoing_target_ids: set[int] = set()
+    inspection_errors: list[dict[str, Any]] = []
 
     for relative in sorted(matches_by_path):
         path = _safe_bundle_path(bndl_root, relative)
@@ -228,15 +227,49 @@ def inspect_next_resource_id_closure_layer(
                 continue
 
             chunk_summaries = []
+            chunk_inspection_complete = True
             for chunk in resource["chunks"]:
-                summary = _hash_chunk(path, chunk, compressed=compressed)
+                try:
+                    summary = _hash_chunk(path, chunk, compressed=compressed)
+                except (OSError, ValueError, zlib.error) as exc:
+                    chunk_inspection_complete = False
+                    inspection_errors.append({
+                        "bundle": relative,
+                        "resource_id": match["resource_id"],
+                        "resource_table_index": table_index,
+                        "chunk_index": chunk["index"],
+                        "stage": "chunk_hash",
+                        "error": str(exc),
+                    })
+                    chunk_summaries.append({
+                        "index": chunk["index"],
+                        "stored_size": chunk["stored_size"],
+                        "uncompressed_size": chunk["uncompressed_size"],
+                        "stored_sha256": None,
+                        "uncompressed_sha256": None,
+                        "hash_error": str(exc),
+                    })
+                    continue
                 chunk_summaries.append(summary)
                 if summary["stored_size"]:
                     chunk_records_hashed += 1
                     stored_bytes_hashed += summary["stored_size"]
                     uncompressed_bytes_hashed += summary["uncompressed_size"]
 
-            imports = _read_imports(path, endian, compressed, resource)
+            imports_complete = True
+            try:
+                imports = _read_imports(path, endian, compressed, resource)
+            except (OSError, ValueError, zlib.error) as exc:
+                imports = []
+                imports_complete = False
+                inspection_errors.append({
+                    "bundle": relative,
+                    "resource_id": match["resource_id"],
+                    "resource_table_index": table_index,
+                    "stage": "outgoing_imports",
+                    "error": str(exc),
+                })
+
             outgoing_imports = []
             for item in imports:
                 outgoing_id = item["target_resource_id"]
@@ -261,6 +294,8 @@ def inspect_next_resource_id_closure_layer(
                 "bundle_compressed": compressed,
                 "import_offset": resource["import_offset"],
                 "import_count": resource["import_count"],
+                "chunk_inspection_complete": chunk_inspection_complete,
+                "import_inspection_complete": imports_complete,
                 "chunks": chunk_summaries,
                 "outgoing_imports": outgoing_imports,
             }
@@ -270,8 +305,17 @@ def inspect_next_resource_id_closure_layer(
     target_records: list[dict[str, Any]] = []
     for target_id in sorted(target_ids):
         copies = copy_groups.get(target_id, [])
+        matched_locations = locations_by_id.get(target_id, [])
+        all_copies_inspected = len(copies) == len(matched_locations)
+        payload_complete = all_copies_inspected and all(
+            copy["chunk_inspection_complete"] for copy in copies
+        )
+        imports_complete = all_copies_inspected and all(
+            copy["import_inspection_complete"] for copy in copies
+        )
+
         payload_identical: bool | None = None
-        if len(copies) > 1:
+        if len(copies) > 1 and payload_complete:
             signatures = {
                 tuple(
                     (
@@ -289,7 +333,9 @@ def inspect_next_resource_id_closure_layer(
             tuple(_import_signature(copy["outgoing_imports"]))
             for copy in copies
         }
-        import_tables_identical = len(import_signatures) <= 1
+        import_tables_identical: bool | None = None
+        if imports_complete:
+            import_tables_identical = len(import_signatures) <= 1
 
         destinations = sorted({
             item["target_resource_id"]
@@ -300,8 +346,12 @@ def inspect_next_resource_id_closure_layer(
 
         target_records.append({
             "resource_id": f"0x{target_id:016X}",
-            "copy_count": len(copies),
-            "resource_table_matches": locations_by_id.get(target_id, []),
+            "copy_count": len(matched_locations),
+            "inspected_copy_count": len(copies),
+            "all_copies_inspected": all_copies_inspected,
+            "payload_inspection_complete": payload_complete,
+            "import_inspection_complete": imports_complete,
+            "resource_table_matches": matched_locations,
             "payload_chunks_identical_across_copies": payload_identical,
             "outgoing_import_tables_identical_across_copies": import_tables_identical,
             "outgoing_import_reference_count_across_copies": sum(
@@ -314,6 +364,14 @@ def inspect_next_resource_id_closure_layer(
 
     missing = [row["resource_id"] for row in target_records if row["copy_count"] == 0]
     found = len(target_ids) - len(missing)
+    incomplete_payload_targets = sum(
+        1 for row in target_records
+        if row["copy_count"] > 0 and not row["payload_inspection_complete"]
+    )
+    incomplete_import_targets = sum(
+        1 for row in target_records
+        if row["copy_count"] > 0 and not row["import_inspection_complete"]
+    )
     visited_after = sorted(visited | target_ids)
 
     return {
@@ -341,6 +399,9 @@ def inspect_next_resource_id_closure_layer(
             "targets_missing_from_resource_tables": len(missing),
             "resource_table_copy_rows_inspected": len(inspected_copies),
             "bundle_files_opened_for_payloads": len(matches_by_path),
+            "targets_with_incomplete_payload_inspection": incomplete_payload_targets,
+            "targets_with_incomplete_import_inspection": incomplete_import_targets,
+            "resource_copy_inspection_errors": len(inspection_errors),
             "nonempty_chunks_hashed": chunk_records_hashed,
             "stored_bytes_hashed": stored_bytes_hashed,
             "uncompressed_bytes_hashed": uncompressed_bytes_hashed,
@@ -358,6 +419,7 @@ def inspect_next_resource_id_closure_layer(
         "targets": target_records,
         "resource_copies": inspected_copies,
         "errors": scan_errors,
+        "inspection_errors": inspection_errors,
         "interpretation_warning": (
             "This is one breadth-first dependency-closure layer derived from outgoing "
             "BNDL imports. Presence in a ResourceTable does not prove runtime mounting, "
