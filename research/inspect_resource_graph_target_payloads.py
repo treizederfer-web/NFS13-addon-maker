@@ -464,9 +464,9 @@ def inspect_resource_graph_target_payloads(
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\\n") as output:
+    with path.open("w", encoding="utf-8", newline="\n") as output:
         json.dump(value, output, indent=2, ensure_ascii=False)
-        output.write("\\n")
+        output.write("\n")
 
 
 def main() -> int:
