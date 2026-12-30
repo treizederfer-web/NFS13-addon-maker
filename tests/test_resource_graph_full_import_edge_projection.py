@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -161,6 +163,40 @@ class FullIncomingEdgeProjectionTests(unittest.TestCase):
         path = root / "raw-catalogue.json"
         path.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
         return path
+
+    def test_cli_runs_from_working_directory_outside_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            working_dir = Path(temp)
+            input_path = self._write_input(working_dir, _raw_catalogue())
+            output_path = working_dir / "projection.json"
+            script_path = (
+                Path(__file__).resolve().parents[1]
+                / "research"
+                / "project_resource_graph_full_import_edges.py"
+            )
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(script_path),
+                    "--input-catalog",
+                    str(input_path),
+                    "--output",
+                    str(output_path),
+                ],
+                cwd=working_dir,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(
+                completed.returncode,
+                0,
+                msg=f"CLI failed from an external cwd:\\n{completed.stdout}\\n{completed.stderr}",
+            )
+            self.assertIn("Full filtered edges preserved: 3", completed.stdout)
+            self.assertTrue(output_path.is_file())
 
     def test_preserves_every_edge_and_deduplicates_target_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
