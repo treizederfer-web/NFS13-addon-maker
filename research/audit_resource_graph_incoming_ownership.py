@@ -195,14 +195,23 @@ def audit_incoming_ownership(
                         "incoming_edge_count": 0,
                         "source_resource_ids": set(),
                         "source_vehicle_ids": set(),
+                        "base_source_vehicle_ids": set(),
+                        "mod_source_vehicle_ids": set(),
                         "source_bundles": {},
                         "source_category_edge_counts": defaultdict(int),
                         "foreign_vehicle_edge_count": 0,
                         "gt_r_vehicle_edge_count": 0,
+                        "base_foreign_vehicle_edge_count": 0,
+                        "base_gt_r_vehicle_edge_count": 0,
+                        "mod_foreign_vehicle_edge_count": 0,
                         "non_vehicle_edge_count": 0,
+                        "base_non_vehicle_edge_count": 0,
+                        "base_vehicle_edge_count": 0,
                         "mod_edge_count": 0,
                         "graph_node_uses": node_map.get(key_id, []),
                         "target_matches": match_map.get(key_id, []),
+                        "graph_node_uses_available": key_id in node_map,
+                        "target_matches_available": key_id in match_map,
                     }
 
                 reader.expect("[")
@@ -234,13 +243,28 @@ def audit_incoming_ownership(
                         target["incoming_edge_count"] += 1
                         target["source_resource_ids"].add(source_id)
                         if identity["vehicle_id"] is not None:
-                            target["source_vehicle_ids"].add(identity["vehicle_id"])
-                            if identity["vehicle_id"] == GT_R_ID:
+                            source_vehicle_id = identity["vehicle_id"]
+                            target["source_vehicle_ids"].add(source_vehicle_id)
+                            if source_vehicle_id == GT_R_ID:
                                 target["gt_r_vehicle_edge_count"] += 1
                             else:
                                 target["foreign_vehicle_edge_count"] += 1
+
+                            if identity["is_mod"]:
+                                target["mod_source_vehicle_ids"].add(source_vehicle_id)
+                                if source_vehicle_id != GT_R_ID:
+                                    target["mod_foreign_vehicle_edge_count"] += 1
+                            else:
+                                target["base_source_vehicle_ids"].add(source_vehicle_id)
+                                target["base_vehicle_edge_count"] += 1
+                                if source_vehicle_id == GT_R_ID:
+                                    target["base_gt_r_vehicle_edge_count"] += 1
+                                else:
+                                    target["base_foreign_vehicle_edge_count"] += 1
                         else:
                             target["non_vehicle_edge_count"] += 1
+                            if not identity["is_mod"]:
+                                target["base_non_vehicle_edge_count"] += 1
                         if identity["is_mod"]:
                             target["mod_edge_count"] += 1
                         target["source_category_edge_counts"][identity["category"]] += 1
@@ -350,6 +374,12 @@ def audit_incoming_ownership(
         other_vehicle_ids = sorted(
             vehicle_id for vehicle_id in item["source_vehicle_ids"] if vehicle_id != GT_R_ID
         )
+        base_foreign_vehicle_ids = sorted(
+            vehicle_id for vehicle_id in item["base_source_vehicle_ids"] if vehicle_id != GT_R_ID
+        )
+        mod_foreign_vehicle_ids = sorted(
+            vehicle_id for vehicle_id in item["mod_source_vehicle_ids"] if vehicle_id != GT_R_ID
+        )
         if other_vehicle_ids:
             reference_class = "cross_vehicle_reference"
         elif item["non_vehicle_edge_count"]:
@@ -358,6 +388,18 @@ def audit_incoming_ownership(
             reference_class = "gt_r_vehicle_sources_only"
         else:
             reference_class = "no_incoming_reference_in_filtered_catalogue"
+
+        # Recompute the same classification using only non-mod sources. This
+        # prevents installed mod packages from being mistaken for base-game
+        # sharing evidence.
+        if base_foreign_vehicle_ids:
+            base_reference_class = "cross_vehicle_reference"
+        elif item["base_non_vehicle_edge_count"]:
+            base_reference_class = "non_vehicle_bundle_reference"
+        elif item["base_gt_r_vehicle_edge_count"]:
+            base_reference_class = "gt_r_vehicle_sources_only"
+        else:
+            base_reference_class = "no_base_incoming_reference_in_filtered_catalogue"
 
         match_bundles = sorted({
             match.get("bundle", "")
@@ -373,19 +415,29 @@ def audit_incoming_ownership(
         finalized_targets.append({
             "resource_id": target_key,
             "graph_node_uses": item["graph_node_uses"],
+            "graph_node_uses_available_in_projection": item["graph_node_uses_available"],
             "target_matches_in_scanned_bundles": item["target_matches"],
+            "target_matches_available_in_projection": item["target_matches_available"],
             "target_match_bundle_paths": match_bundles,
             "target_match_vehicle_ids": match_vehicle_ids,
             "incoming_edge_count": item["incoming_edge_count"],
             "distinct_source_resource_count": len(item["source_resource_ids"]),
             "distinct_source_vehicle_ids": _sorted_vehicle_ids(item["source_vehicle_ids"]),
             "foreign_source_vehicle_ids": other_vehicle_ids,
+            "foreign_source_base_vehicle_ids": base_foreign_vehicle_ids,
+            "foreign_source_mod_vehicle_ids": mod_foreign_vehicle_ids,
             "gt_r_vehicle_incoming_edge_count": item["gt_r_vehicle_edge_count"],
             "foreign_vehicle_incoming_edge_count": item["foreign_vehicle_edge_count"],
+            "base_gt_r_vehicle_incoming_edge_count": item["base_gt_r_vehicle_edge_count"],
+            "base_foreign_vehicle_incoming_edge_count": item["base_foreign_vehicle_edge_count"],
+            "mod_foreign_vehicle_incoming_edge_count": item["mod_foreign_vehicle_edge_count"],
+            "base_non_vehicle_bundle_incoming_edge_count": item["base_non_vehicle_edge_count"],
             "non_vehicle_bundle_incoming_edge_count": item["non_vehicle_edge_count"],
+            "base_vehicle_incoming_edge_count": item["base_vehicle_edge_count"],
             "mod_bundle_incoming_edge_count": item["mod_edge_count"],
             "source_category_edge_counts": _counter_dict(item["source_category_edge_counts"]),
             "incoming_reference_class": reference_class,
+            "base_game_reference_class": base_reference_class,
             "source_bundles": source_bundles,
         })
 
@@ -404,9 +456,21 @@ def audit_incoming_ownership(
         })
 
     class_counts = defaultdict(int)
+    base_class_counts = defaultdict(int)
     target_category_edge_counts = defaultdict(int)
+    base_foreign_vehicle_ids_all: set[int] = set()
+    mod_foreign_vehicle_ids_all: set[int] = set()
+    targets_with_base_cross_vehicle_reference = 0
+    targets_with_mod_only_cross_vehicle_reference = 0
     for item in finalized_targets:
         class_counts[item["incoming_reference_class"]] += 1
+        base_class_counts[item["base_game_reference_class"]] += 1
+        base_foreign_vehicle_ids_all.update(item["foreign_source_base_vehicle_ids"])
+        mod_foreign_vehicle_ids_all.update(item["foreign_source_mod_vehicle_ids"])
+        if item["base_game_reference_class"] == "cross_vehicle_reference":
+            targets_with_base_cross_vehicle_reference += 1
+        elif item["foreign_source_mod_vehicle_ids"]:
+            targets_with_mod_only_cross_vehicle_reference += 1
         for category, count in item["source_category_edge_counts"].items():
             target_category_edge_counts[category] += count
 
@@ -443,9 +507,15 @@ def audit_incoming_ownership(
             "unresolved_target_edges_preserved_but_not_aggregated": unresolved_edge_count,
             "graph_node_targets_audited": len(finalized_targets),
             "distinct_graph_target_ids_with_incoming_edges": len(target_id_set),
+            "graph_node_targets_without_incoming_edges": len(graph_ids - target_id_set),
             "distinct_source_resource_ids_to_graph_nodes": len(source_id_set),
             "distinct_source_bundles_to_graph_nodes": len(finalized_bundles),
+            "targets_with_base_cross_vehicle_reference": targets_with_base_cross_vehicle_reference,
+            "targets_with_mod_only_cross_vehicle_reference": targets_with_mod_only_cross_vehicle_reference,
+            "distinct_base_foreign_source_vehicle_ids": len(base_foreign_vehicle_ids_all),
+            "distinct_mod_foreign_source_vehicle_ids": len(mod_foreign_vehicle_ids_all),
             "targets_by_reference_class": _counter_dict(class_counts),
+            "targets_by_base_game_reference_class": _counter_dict(base_class_counts),
             "incoming_edges_by_source_bundle_category": _counter_dict(target_category_edge_counts),
         },
         "source_bundle_summaries": finalized_bundles,
