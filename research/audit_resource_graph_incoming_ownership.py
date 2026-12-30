@@ -106,6 +106,7 @@ def audit_incoming_ownership(
     bundle_stats: dict[str, dict[str, Any]] = {}
     source_id_set: set[int] = set()
     target_id_set: set[int] = set()
+    observed_edge_target_ids: set[int] = set()
     all_ids: set[int] = set()
     unresolved_ids: set[int] = set()
     graph_ids: set[int] = set()
@@ -143,16 +144,51 @@ def audit_incoming_ownership(
                 match_map = header.get("target_matches_in_scanned_bundles_by_resource_id")
                 if not isinstance(node_map, dict) or not isinstance(match_map, dict):
                     raise ValueError("archive lacks deduplicated node/match provenance tables")
-                graph_ids = {_rid(value, "graph node key") for value in node_map}
-                if len(graph_ids) != filters.get("resource_graph_node_resource_ids"):
-                    raise ValueError("graph-node provenance key count does not match metadata")
+                declared_node_count = filters.get("resource_graph_node_resource_ids")
+                declared_unresolved_count = filters.get("resource_graph_unresolved_import_target_ids")
+                declared_total_count = filters.get("resource_graph_resource_ids")
+                if not all(isinstance(value, int) for value in (
+                    declared_node_count, declared_unresolved_count, declared_total_count
+                )):
+                    raise ValueError("archive has invalid ResourceGraph target counts")
+
+                # These are the actual graph-node IDs. The provenance maps are
+                # populated only for targets that occur in the incoming-edge
+                # array, and therefore are NOT the authoritative graph inventory.
+                graph_ids = all_ids - unresolved_ids
+                if len(graph_ids) != declared_node_count:
+                    raise ValueError("ResourceGraph node ID count does not match metadata")
+                if len(unresolved_ids) != declared_unresolved_count:
+                    raise ValueError("unresolved target ID count does not match metadata")
+                if len(all_ids) != declared_total_count:
+                    raise ValueError("total ResourceGraph target ID count does not match metadata")
                 if graph_ids | unresolved_ids != all_ids or graph_ids & unresolved_ids:
                     raise ValueError("graph/unresolved target IDs do not partition exact target IDs")
-                if set(match_map) != {f"0x{value:016X}" for value in all_ids}:
-                    raise ValueError("target-match table does not cover all exact target IDs")
-                if set(node_map) != {f"0x{value:016X}" for value in graph_ids}:
-                    raise ValueError("graph-node provenance table keys are inconsistent")
 
+                unresolved_map = header.get("matched_unresolved_imports_by_resource_id")
+                if not isinstance(unresolved_map, dict):
+                    raise ValueError("archive lacks deduplicated unresolved provenance table")
+                provenance_maps = {
+                    "target-match": match_map,
+                    "graph-node": node_map,
+                    "unresolved": unresolved_map,
+                }
+                for label, mapping in provenance_maps.items():
+                    for key_id in mapping:
+                        value = _rid(key_id, f"{label} provenance key")
+                        if value not in all_ids or key_id != f"0x{value:016X}":
+                            raise ValueError(f"{label} provenance table has an invalid target key")
+                map_key_sets = {label: set(mapping) for label, mapping in provenance_maps.items()}
+                if not (
+                    map_key_sets["target-match"]
+                    == map_key_sets["graph-node"]
+                    == map_key_sets["unresolved"]
+                ):
+                    raise ValueError("deduplicated provenance tables do not cover the same observed edge targets")
+
+                # Report every one of the 241 graph nodes, even when it has no
+                # incoming edge in this filtered catalogue. Such a node has
+                # empty incoming provenance; it is not missing from the graph.
                 for value in graph_ids:
                     key_id = f"0x{value:016X}"
                     target_stats[key_id] = {
@@ -165,8 +201,8 @@ def audit_incoming_ownership(
                         "gt_r_vehicle_edge_count": 0,
                         "non_vehicle_edge_count": 0,
                         "mod_edge_count": 0,
-                        "graph_node_uses": node_map[key_id],
-                        "target_matches": match_map[key_id],
+                        "graph_node_uses": node_map.get(key_id, []),
+                        "target_matches": match_map.get(key_id, []),
                     }
 
                 reader.expect("[")
@@ -179,6 +215,7 @@ def audit_incoming_ownership(
                     target_key = f"0x{target_id:016X}"
                     if target_id not in all_ids:
                         raise ValueError(f"edge target {target_key} is outside exact target set")
+                    observed_edge_target_ids.add(target_id)
                     source_id = _rid(edge.get("source_resource_id"), "edge.source_resource_id")
                     bundle = edge.get("source_bundle")
                     source_type = edge.get("source_type_id")
@@ -277,7 +314,22 @@ def audit_incoming_ownership(
         )
     if node_edge_count != sum(item["incoming_edge_count"] for item in target_stats.values()):
         raise ValueError("per-target edge totals do not reconcile")
-    if node_edge_count and not target_id_set.issubset(graph_ids):
+
+    observed_target_keys = {f"0x{value:016X}" for value in observed_edge_target_ids}
+    for label in (
+        "target_matches_in_scanned_bundles_by_resource_id",
+        "matched_resource_graph_nodes_by_resource_id",
+        "matched_unresolved_imports_by_resource_id",
+    ):
+        mapping = header[label]
+        if set(mapping) != observed_target_keys:
+            raise ValueError(
+                f"{label} keys do not match the targets actually present in the edge array"
+            )
+    expected_distinct_targets = projection.get("distinct_edge_target_resource_ids")
+    if expected_distinct_targets is not None and len(observed_edge_target_ids) != expected_distinct_targets:
+        raise ValueError("distinct edge-target count does not reconcile with projection_summary")
+    if not target_id_set.issubset(graph_ids):
         raise ValueError("a graph-node edge was aggregated outside the graph-node set")
 
     finalized_targets = []
