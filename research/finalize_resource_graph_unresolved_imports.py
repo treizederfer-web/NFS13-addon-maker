@@ -112,12 +112,34 @@ class _StreamingJSONReader:
                 self._fill()
                 continue
 
-            # Do not accept a scalar/object ending at a chunk boundary until a
-            # following delimiter or EOF confirms that the value is complete.
+            # A decoded object, array, string, or literal is already complete
+            # at its closing token. Do not discard it merely because that token
+            # lands exactly at the end of the current read chunk. The previous
+            # implementation advanced to the next chunk and attempted to decode
+            # again from its first byte, which is commonly a comma or closing
+            # bracket and caused "Expecting value" on minified large catalogues.
+            #
+            # A JSON number is the one exception: its lexical token can continue
+            # into the next chunk (for example, "12" + "345" -> 12345). Preserve
+            # the number fragment and join the next chunk only when the next
+            # non-whitespace character is not a legal value delimiter.
             if end == len(self._buffer) and not self._eof:
+                token_fragment = self._buffer[self._position:end]
+                is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
                 self._position = end
                 self._fill()
-                continue
+
+                if is_number:
+                    self._skip_whitespace()
+                    if (
+                        self._position < len(self._buffer)
+                        and self._buffer[self._position] not in ",]}:"
+                    ):
+                        self._buffer = token_fragment + self._buffer[self._position:]
+                        self._position = 0
+                        continue
+
+                return value
 
             self._position = end
             return value
