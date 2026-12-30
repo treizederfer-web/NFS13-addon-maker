@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -35,6 +37,46 @@ def _synthetic_pe32(call_va: int, target_va: int) -> bytes:
 
 
 class PE32RelativeCallXrefTests(unittest.TestCase):
+    def test_cli_runs_from_working_directory_outside_repository(self) -> None:
+        call_va = 0x00401020
+        target_va = 0x00401200
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            input_path = root / "synthetic.exe"
+            output_path = root / "xrefs.json"
+            input_path.write_bytes(_synthetic_pe32(call_va, target_va))
+            script = (
+                Path(__file__).resolve().parents[1]
+                / "research"
+                / "inspect_pe32_relative_call_xrefs.py"
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--input",
+                    str(input_path),
+                    "--output",
+                    str(output_path),
+                    "--target",
+                    "0x00401200",
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                msg=f"CLI failed: {completed.stdout}\\n{completed.stderr}",
+            )
+            report = json.loads(output_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                report["targets"]["0x00401200"]["relative_transfer_count"],
+                1,
+            )
+
     def test_finds_direct_call_to_target_va(self) -> None:
         call_va = 0x00401020
         target_va = 0x00401200
