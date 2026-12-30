@@ -185,9 +185,6 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
                         if not isinstance(report_uses, list):
                             raise ValueError(f"edge targeting {target_key} lacks matched_report_uses array")
 
-                        target_matches.setdefault(target_key, None)
-                        graph_node_uses.setdefault(target_key, None)
-                        unresolved_target_uses.setdefault(target_key, None)
                         _remember_consistent(target_matches, target_key, matches, label="target matches")
                         _remember_consistent(graph_node_uses, target_key, graph_uses, label="ResourceGraph node provenance")
                         _remember_consistent(
@@ -249,8 +246,6 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
         raise ValueError(f"edge count mismatch: read {edge_count}, summary says {expected_edges}")
     if node_edge_count + unresolved_edge_count != edge_count:
         raise ValueError("node/unresolved edge totals do not reconcile")
-    if unresolved_edge_count != sum(1 for _ in range(unresolved_edge_count)):
-        raise ValueError("unresolved edge counter validation failed")
     if distinct_edge_target_ids - all_ids:
         raise ValueError("edge target set contains out-of-graph IDs")
 
@@ -268,14 +263,12 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
         "target_match_tables_deduplicated": len(target_matches),
         "node_provenance_tables_deduplicated": len(graph_node_uses),
         "unresolved_provenance_tables_deduplicated": len(unresolved_target_uses),
-        "edge_fields_preserved": sorted(
-            set().union(*(set([ 
-                "source_bundle", "source_resource_id", "source_type_id", "source_stream",
-                "import_index", "raw_offset", "offset", "raw_offset_high_bit", "padding",
-                "target_resource_id", "target_low32", "target_match_count",
-                "target_resolved_in_scan", "matched_report_uses"
-            ])))
-        ),
+        "edge_fields_preserved": sorted([
+            "source_bundle", "source_resource_id", "source_type_id", "source_stream",
+            "import_index", "raw_offset", "offset", "raw_offset_high_bit", "padding",
+            "target_resource_id", "target_low32", "target_match_count",
+            "target_resolved_in_scan", "matched_report_uses"
+        ]),
         "read_only": True,
         "write_performed": False,
     }
