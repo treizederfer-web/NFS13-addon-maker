@@ -306,7 +306,7 @@ def inspect_next_resource_id_closure_layer(
     for target_id in sorted(target_ids):
         copies = copy_groups.get(target_id, [])
         matched_locations = locations_by_id.get(target_id, [])
-        all_copies_inspected = len(copies) == len(matched_locations)
+        all_copies_inspected = bool(matched_locations) and len(copies) == len(matched_locations)
         payload_complete = all_copies_inspected and all(
             copy["chunk_inspection_complete"] for copy in copies
         )
@@ -407,7 +407,9 @@ def inspect_next_resource_id_closure_layer(
             "uncompressed_bytes_hashed": uncompressed_bytes_hashed,
             "outgoing_import_references": outgoing_reference_count,
             "unique_outgoing_import_target_ids": len(outgoing_target_ids),
-            "targets_with_multiple_copies": sum(1 for copies in copy_groups.values() if len(copies) > 1),
+            "targets_with_multiple_copies": sum(
+                1 for row in target_records if row["copy_count"] > 1
+            ),
             "targets_with_identical_payloads_across_copies": sum(
                 1 for row in target_records if row["payload_chunks_identical_across_copies"] is True
             ),
