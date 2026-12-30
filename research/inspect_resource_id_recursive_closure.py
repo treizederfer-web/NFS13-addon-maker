@@ -70,8 +70,8 @@ def _build_resource_table_index(
         discovered_paths.append(relative)
         try:
             _endian, _compressed, resources = _read_bundle_header_and_table(path)
-        except ValueError as exc:
-            if str(exc).startswith(PLATFORM_NON_PC_PREFIX) and "is not PC" in str(exc):
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, ValueError) and str(exc).startswith(PLATFORM_NON_PC_PREFIX) and "is not PC" in str(exc):
                 skipped_non_pc += 1
                 continue
             errors.append({"bundle": relative, "error": str(exc)})
