@@ -69,11 +69,13 @@ def _source_pair_paths(overrides: list[str] | None) -> set[str]:
         return set()
     normalized: set[str] = set()
     for value in overrides:
-        candidate = value.replace("\\", "/").strip("/")
+        raw = value.replace("\\", "/")
+        candidate = raw
         path = PurePosixPath(candidate)
         if (
             not candidate
             or path.is_absolute()
+            or re.match(r"^[A-Za-z]:", candidate)
             or any(part in {"", ".", ".."} for part in candidate.split("/"))
             or not candidate.casefold().endswith(".bndl")
         ):
