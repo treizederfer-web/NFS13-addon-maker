@@ -1,0 +1,55 @@
+name: GT-R incoming ownership audit
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/audit-gtr-incoming-ownership.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Addon Maker
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Checkout published provenance archive
+        uses: actions/checkout@v4
+        with:
+          repository: treizederfer-web/dumps-and-other-files
+          ref: main
+          path: incoming-source
+          fetch-depth: 1
+          sparse-checkout: gtr-435169-graph-incoming-edge-provenance-v1.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run streaming ownership audit
+        run: |
+          python research/audit_resource_graph_incoming_ownership.py \
+            --input-archive incoming-source/gtr-435169-graph-incoming-edge-provenance-v1.json \
+            --output research/results/gtr-435169-incoming-edge-ownership-audit-v1.json
+
+      - name: Commit audit result to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add research/results/gtr-435169-incoming-edge-ownership-audit-v1.json
+          if git diff --cached --quiet; then
+            echo "Audit result is unchanged."
+            exit 0
+          fi
+          git commit -m "Publish GT-R incoming ownership audit"
+          git push origin HEAD:main
