@@ -27,7 +27,7 @@ function Invoke-PythonTool {
 
     & $PythonLauncher -3.11 $ScriptPath @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "Python command failed with exit code $LASTEXITCODE: $ScriptPath"
+        throw "Python command failed with exit code ${LASTEXITCODE}: $ScriptPath"
     }
 }
 
@@ -99,7 +99,9 @@ foreach ($relativePath in @($catalog.discovered_bundle_paths)) {
     $pathLookup[$key] = [string]$relativePath
 }
 
-if ([string]::IsNullOrWhiteSpace($SourceHiPath) -xor [string]::IsNullOrWhiteSpace($SourceLoPath)) {
+$hasSourceHi = -not [string]::IsNullOrWhiteSpace($SourceHiPath)
+$hasSourceLo = -not [string]::IsNullOrWhiteSpace($SourceLoPath)
+if ($hasSourceHi -ne $hasSourceLo) {
     throw 'Provide both -SourceHiPath and -SourceLoPath, or neither.'
 }
 
