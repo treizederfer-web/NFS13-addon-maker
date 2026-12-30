@@ -149,5 +149,42 @@ class RecursiveResourceClosureTests(unittest.TestCase):
         self.assertEqual(result["pending_unexpanded_resource_ids"], ["0x00000000000000C9"])
 
 
+    def test_unreadable_bundle_is_recorded_and_does_not_abort_closure(self) -> None:
+        bundle_rows = {
+            "a.bndl": [resource(200, 0, 0x002)],
+            "z_bad.bndl": [],
+        }
+        outgoing = {200: []}
+
+        def read_table(path: Path):
+            if path.name == "z_bad.bndl":
+                raise OSError("permission denied")
+            return "<", False, [dict(row) for row in bundle_rows[path.name]]
+
+        def read_imports(path, endian, compressed, row):
+            return list(outgoing[row["resource_id"]])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in bundle_rows:
+                (root / name).write_bytes(b"fixture")
+            with (
+                patch(
+                    "research.inspect_resource_id_recursive_closure._read_bundle_header_and_table",
+                    side_effect=read_table,
+                ),
+                patch(
+                    "research.inspect_resource_id_recursive_closure._read_imports",
+                    side_effect=read_imports,
+                ),
+            ):
+                result = inspect_recursive_resource_id_closure(root, self._seed())
+
+        self.assertFalse(result["closure_summary"]["closure_complete"])
+        self.assertEqual(result["resource_table_index_summary"]["bundle_or_resource_errors"], 1)
+        self.assertEqual(result["bundle_scan_errors"][0]["bundle"], "z_bad.bndl")
+        self.assertEqual(result["closure_summary"]["missing_resource_id_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
