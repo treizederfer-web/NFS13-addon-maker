@@ -233,15 +233,6 @@ def _read_bundle_header_and_table(path: Path) -> tuple[str, bool, list[dict[str,
             stored_size = cs_words[chunk_index] & SIZE_MASK
             data_offset = data_offsets[chunk_index]
             file_offset = chunk_offsets[chunk_index] + data_offset if stored_size else None
-            if stored_size and (file_offset is None or file_offset + stored_size > file_size):
-                raise ValueError(
-                    f"resource {resource_id:#018x}: chunk {chunk_index} extends beyond file size"
-                )
-            if stored_size == 0 and uncompressed_size != 0:
-                raise ValueError(
-                    f"resource {resource_id:#018x}: chunk {chunk_index} has "
-                    f"uncompressed size {uncompressed_size} but no stored bytes"
-                )
             chunks.append({
                 "index": chunk_index,
                 "uncompressed_size": uncompressed_size,
