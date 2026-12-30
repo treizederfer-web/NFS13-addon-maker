@@ -144,8 +144,10 @@ Aucun consommateur direct supplémentaire n'a été démontré dans les callsite
 
 Le chunk 0 d'un objet contient :
 - à `+0x00`, le slot handle de 8 octets pour l'import de son GenesysType;
-- à `+0x08`, le `schema_id` interne du GenesysType;
+- à `+0x08`, un DWORD d'en-tête (son interprétation exacte doit être établie par type de ressource);
 - à partir de `+0x0C`, les champs déclarés du schéma.
+
+Dans les exemples VehiclePaint et VehicleColourPalette inspectés, le DWORD `+0x08` de l'objet est égal au DWORD correspondant du descripteur GenesysType (`0xACC8E627` et `0x9C491DF2`). **Cette égalité n'est pas universelle :** le VehicleComponent GT-R `0x010000000006A3E1` est explicitement associé par son import de slot `+0x00` au GenesysType ResourceID `0x0100000000002AA1`, nommé `Genesys.Gen.VehicleComponent` par TypeDatabase/ResourceGraph, alors que le DWORD `+0x08` de l'instance vaut `0xBEBA99CB` et celui du payload du descripteur vaut `0xD7249543`. Le slot d'import explicite reste la preuve de relation au type; ne pas rejeter cette relation ni déduire une identité de schéma universelle à partir du seul DWORD `+0x08`. Préserver ce DWORD opaque si sa sémantique n'est pas connue.
 
 Le slot handle est représenté par une entrée d'import BNDL dont le champ `raw_offset` a le bit haut : `0x80000000 | handle_offset`. Ne pas écrire le ResourceID complet dans les huit octets de handle dans le chunk; le ResourceID est porté par la table d'import de 16 octets.
 
@@ -208,6 +210,41 @@ Entrées exactes d'import pour la palette :
 Le Resource record doit donc utiliser `import_offset=0x30), `import_count=2), `type_id=0x015), chunk0 size `0x50). Le stream est conservé depuis les ressources équivalentes; le sample GT-R utilise `3`.
 
 La disposition est dérivée du sample à six paints (table primaire à `0x1C), de l'alignement 16 octets observé pour la table d'import et du contrat de handle BNDL. Elle doit devenir un test unitaire + read-back Addon Maker avant d'être considérée comme validée par le sérialiseur. Il ne s'agit pas d'une validation en jeu.
+### 6.3.1 Échantillon réel à six peintures — validation du layout primaire variable
+
+Un artefact read-only supplémentaire a été extrait du même couple BNDL GT-R HI/LO : workflow run 52445456471, artifact gtr-435169-palette-payloads, ID 18112474766, ZIP SHA-256 67de10e49f7951572c3ea3a6009d78fa7e0edfec39075c0850baf2837d067fbf, expiration 28 janvier 2027. Le crosswalk détaillé et les SHA des onze chunks sont publiés dans [GTR_435169_PALETTE_PAYLOAD_CROSSWALK_2026-12-30.md](https://github.com/treizederfer-web/dumps-and-other-files/blob/main/contexte/GTR_435169_PALETTE_PAYLOAD_CROSSWALK_2026-12-30.md).
+
+L'objet VehicleColourPalette réel du GT-R est :
+- ResourceID 0x010000000006A408, type BNDL 0x015, stream 3;
+- chunk0 0xC0, import_offset=0x50, import_count=7;
+- schema import 0x0100000000002AA0, puis six Paint imports;
+- GameChangerID +0x0C=0x0006A408 (égal au low32 du ResourceID dans cet échantillon);
+- offset du tableau primaire +0x10=0x1C, offset du tableau secondaire +0x14=0x4C;
+- +0x18=0 ColourGroups et +0x19=6 peintures primaires.
+
+Les six slots 8-octets sont à +0x1C,+0x24,+0x2C,+0x34,+0x3C,+0x44 et pointent respectivement vers :
+0x0100000000124627, 0x0100000000124660, 0x010000000012465F, 0x0100000000163210, 0x010000000012462A, 0x0100000000124661.
+Les six VehiclePaint sont chacun un objet BNDL 0x015, stream 3, chunk0 0xC0, avec un seul import de schéma 0x0100000000002AA7 à raw_offset=0x80000000.
+
+Le schéma Palette 0x2AA0 confirme que +0x10 est un tableau de handles Paint (élément 8 octets, count_pointer 0x94 → +0x19) et que +0x14 est le tableau de ColourGroup (élément 0x28, flags 0x19, count_pointer 0x78 → +0x18). Cela corrobore les deux octets de count du layout v1.
+
+Pour le seul cas ColourGroup count=0, les deux profils disponibles concordent avec la règle :
+- tableau primaire à 0x1C, 8 octets par Paint;
+- slot de liste secondaire vide de 4 octets après ce tableau;
+- import_offset = align16(0x20 + 8*N);
+- import_count = 1 + N (schema + N Paint);
+- taille chunk0 = import_offset + 16*(1+N).
+
+Vérifications :
+- N=1 : offset 0x30, 2 imports, chunk0 0x50 (layout minimal v1);
+- N=6 : offset 0x50, 7 imports, chunk0 0xC0 (payload source réel).
+
+Cette règle est une dérivation statique pour les palettes sans ColourGroup, **pas encore une implémentation/writer validée**. Ajouter des fixtures unitaires N=1 et N=6 et un read-back indépendant avant d'activer le builder. Le layout d'un tableau ColourGroup non vide reste hors v1.
+
+Le graphe v3 place l'objet 0x010000000006A3E1 comme propriétaire entrant du Palette à import offset 0x1C; le Palette possède à son tour les six Paint aux offsets ci-dessus. Le GCID propre à l'objet Component est lu à +0x5C=435169 et correspond au low32 de son ResourceID. Le DWORD Component +0x08 reste opaque selon la réserve de la section 6.1.
+
+HI et LO contiennent les mêmes onze chunks payload octet pour octet. Ce sous-graphe Palette/Paint n'importe aucun des 94 ResourceID unresolved du rapport GT-R (zéro collision full ResourceID et zéro collision low32). Ce constat est limité à cette branche et ne classe pas l'ownership globale des 94 targets.
+
 
 ### 6.4 Liste secondaire ColourGroup (hors v1)
 
