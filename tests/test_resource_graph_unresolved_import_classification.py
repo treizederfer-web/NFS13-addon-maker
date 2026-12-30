@@ -2,6 +2,7 @@ import json
 import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from research.inspect_bndl_import_graph import build_import_catalog
@@ -13,20 +14,29 @@ from research.finalize_resource_graph_unresolved_imports import (
     finalize,
     finalize_from_catalogue_path,
 )
+from research.inspect_resource_graph_target_payloads import (
+    inspect_resource_graph_target_payloads,
+)
 
 
-def make_bndl(resources, *, entry_offset=0x70):
+def make_bndl(resources, *, entry_offset=0x70, compressed=False):
     table_end = entry_offset + len(resources) * 0x48
     chunk0_parts = []
     relative_offset = 0
     rows = []
     for resource in resources:
         chunk0 = bytes(resource.get("chunk0", b""))
-        data_offset = relative_offset if chunk0 else 0
-        if chunk0:
-            chunk0_parts.append(chunk0)
-            relative_offset += len(chunk0)
-        rows.append({**resource, "chunk0": chunk0, "data_offset": data_offset})
+        stored_chunk0 = zlib.compress(chunk0) if compressed and chunk0 else chunk0
+        data_offset = relative_offset if stored_chunk0 else 0
+        if stored_chunk0:
+            chunk0_parts.append(stored_chunk0)
+            relative_offset += len(stored_chunk0)
+        rows.append({
+            **resource,
+            "chunk0": chunk0,
+            "stored_chunk0": stored_chunk0,
+            "data_offset": data_offset,
+        })
 
     chunk0_blob = b"".join(chunk0_parts)
     total_size = table_end + len(chunk0_blob)
@@ -36,14 +46,14 @@ def make_bndl(resources, *, entry_offset=0x70):
         "<HHIII", header, 4, 5, 1, total_size, len(resources), entry_offset
     )
     struct.pack_into("<4I", header, 0x14, table_end, 0, 0, 0)
-    struct.pack_into("<IQ", header, 0x24, 0, 0)
+    struct.pack_into("<IQ", header, 0x24, 1 if compressed else 0, 0)
 
     table = bytearray(len(resources) * 0x48)
     for index, row in enumerate(rows):
         offset = index * 0x48
         struct.pack_into("<Q", table, offset, row["resource_id"])
         struct.pack_into("<4I", table, offset + 0x08, len(row["chunk0"]), 0, 0, 0)
-        struct.pack_into("<4I", table, offset + 0x18, len(row["chunk0"]), 0, 0, 0)
+        struct.pack_into("<4I", table, offset + 0x18, len(row["stored_chunk0"]), 0, 0, 0)
         struct.pack_into(
             "<4I", table, offset + 0x28, row["data_offset"], 0, 0, 0
         )
@@ -596,6 +606,82 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             {"game_shared_candidate": 1},
         )
         self.assertEqual(streamed_sources, source_paths)
+
+    def test_target_payload_inspection_hashes_copies_and_reads_outgoing_imports(self):
+        target = 0x0100000000006101
+        nested = 0x0100000000006102
+        owner = owner_resource(0x010000020000A601, 0x015, [target], stream=1)
+        target_payload = owner_resource(
+            target,
+            0x301,
+            [nested],
+            stream=0,
+        )
+        graph = make_graph([target])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "OWNER.BNDL").write_bytes(make_bndl([owner]))
+
+            shared = root / "GLOBAL"
+            shared.mkdir()
+            (shared / "GLOBALMATERIALDICTIONARY.BNDL").write_bytes(
+                make_bndl([target_payload], compressed=True)
+            )
+
+            mod = root / "mods" / "Copy"
+            mod.mkdir(parents=True)
+            (mod / "GLOBALMATERIALDICTIONARY.BNDL").write_bytes(
+                make_bndl([target_payload], compressed=False)
+            )
+
+            graph_path = root / "resource-graph-v3.json"
+            graph_path.write_text(json.dumps(graph), encoding="utf-8")
+            catalog = build_import_catalog(
+                root,
+                resource_graph_report_paths=[graph_path],
+            )
+
+            result = inspect_resource_graph_target_payloads(
+                root,
+                graph,
+                catalog,
+            )
+
+        self.assertEqual(result["summary"]["unique_target_resource_ids"], 1)
+        self.assertEqual(result["summary"]["resource_table_copy_rows_inspected"], 2)
+        self.assertEqual(result["summary"]["bundle_files_inspected"], 2)
+        self.assertEqual(result["summary"]["outgoing_import_references"], 2)
+        self.assertEqual(result["summary"]["unique_outgoing_import_target_ids"], 1)
+        self.assertEqual(
+            result["summary"]["targets_with_identical_payloads_across_copies"],
+            1,
+        )
+        self.assertEqual(
+            result["summary"]["targets_with_different_payloads_across_copies"],
+            0,
+        )
+
+        target_summary = result["targets"][0]
+        self.assertEqual(target_summary["resource_id"], f"0x{target:016X}")
+        self.assertTrue(target_summary["payload_chunks_identical_across_copies"])
+        self.assertTrue(target_summary["outgoing_import_tables_identical_across_copies"])
+        self.assertEqual(
+            target_summary["outgoing_import_target_resource_ids"],
+            [f"0x{nested:016X}"],
+        )
+
+        copies = result["resource_copies"]
+        self.assertEqual(len(copies), 2)
+        chunk0 = [copy["chunks"][0] for copy in copies]
+        self.assertEqual(chunk0[0]["compression"], "zlib")
+        self.assertEqual(chunk0[1]["compression"], "none")
+        self.assertNotEqual(chunk0[0]["stored_sha256"], chunk0[1]["stored_sha256"])
+        self.assertEqual(chunk0[0]["uncompressed_sha256"], chunk0[1]["uncompressed_sha256"])
+        self.assertEqual(
+            copies[0]["outgoing_imports"][0]["target_resource_id"],
+            f"0x{nested:016X}",
+        )
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
