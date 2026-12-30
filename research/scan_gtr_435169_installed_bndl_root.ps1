@@ -91,22 +91,9 @@ if (-not [string]::IsNullOrWhiteSpace($SourceLoPath)) {
 Invoke-PythonTool -ScriptPath $finalizer -Arguments $finalizerArguments
 
 $catalogHash = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$classHash = (Get-FileHash -LiteralPath $classificationPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Write-Host ''
-Write-Host '=== Scan complete ==='
-Write-Host "Bundles: $($summary.bundle_files_scanned) / $($summary.bundle_files_found)"
-Write-Host "ResourceTable rows: $($summary.resource_table_entries_scanned)"
-Write-Host "Exact target IDs: $($catalog.filters.resource_graph_unresolved_import_target_ids)"
-Write-Host "Target ResourceTable hits: $($summary.resource_graph_unresolved_targets_found_in_resource_tables) / 94"
-Write-Host "Classification counts: $($classification.summary.classification_counts | ConvertTo-Json -Compress)"
-Write-Host "Catalogue: $catalogPath"
-Write-Host "Catalogue SHA-256: $catalogHash"
-Write-Host "Classification: $classificationPath"
-Write-Host "Classification SHA-256: $classHash"
-Write-Host 'Read-only scan only: no BNDL files were modified.'
-$catalogHash = (Get-FileHash -LiteralPath $catalogPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $compactCatalogHash = (Get-FileHash -LiteralPath $compactCatalogPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $classHash = (Get-FileHash -LiteralPath $classificationPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
 Write-Host ''
 Write-Host '=== Scan complete ==='
 Write-Host "Full catalogue: $catalogPath"
