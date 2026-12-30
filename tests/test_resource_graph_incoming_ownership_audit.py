@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from research.audit_resource_graph_incoming_ownership import audit_incoming_ownership
+
+NODE_A = "0x0000000000000101"
+NODE_B = "0x0000000000000102"
+UNRESOLVED = "0x0100000000000202"
+
+
+def _archive() -> dict:
+    ids = [NODE_A, NODE_B, UNRESOLVED]
+    locations = {
+        NODE_A: [
+            {"bundle": "VEHICLES/VEH_435169_HI.BNDL", "resource_id": NODE_A, "type_id": "0x2", "stream": 0, "resource_table_index": 1},
+        ],
+        NODE_B: [
+            {"bundle": "VEHICLES/VEH_435169_LO.BNDL", "resource_id": NODE_B, "type_id": "0x2", "stream": 0, "resource_table_index": 2},
+        ],
+        UNRESOLVED: [
+            {"bundle": "GLOBALMATERIALDICTIONARY.BNDL", "resource_id": UNRESOLVED, "type_id": "0x2", "stream": 0, "resource_table_index": 3},
+        ],
+    }
+    node_uses = {
+        NODE_A: [{"report": "resource-graph-v3.json", "source_vehicle_id": 435169, "variant": "HI", "schema": "Material", "depth_from_root": 2}],
+        NODE_B: [{"report": "resource-graph-v3.json", "source_vehicle_id": 435169, "variant": "LO", "schema": "Texture", "depth_from_root": 3}],
+    }
+
+    def edge(bundle: str, source: str, target: str, source_type: str = "0x106", stream: int = 0) -> dict:
+        value = int(target, 16)
+        return {
+            "source_bundle": bundle,
+            "source_resource_id": source,
+            "source_type_id": source_type,
+            "source_stream": stream,
+            "import_index": 0,
+            "raw_offset": 0x100,
+            "offset": 0x100,
+            "raw_offset_high_bit": False,
+            "padding": 0,
+            "target_resource_id": target,
+            "target_low32": f"0x{value & 0xFFFFFFFF:08X}",
+            "target_match_count": len(locations[target]),
+            "target_resolved_in_scan": True,
+            "matched_report_uses": [],
+        }
+
+    edges = [
+        edge("VEHICLES/VEH_435169_HI.BNDL", "0x0000000000000401", NODE_A),
+        edge("VEHICLES/VEH_123456_HI.BNDL", "0x0000000000000402", NODE_A),
+        edge("GLOBALMATERIALDICTIONARY.BNDL", "0x0000000000000403", NODE_A, "0x2"),
+        edge("VEHICLES/VEH_435169_LO.BNDL", "0x0000000000000404", NODE_B),
+        edge("SOUND/VEHICLESOUND.BNDL", "0x0000000000000405", UNRESOLVED, "0x207"),
+    ]
+    return {
+        "profile": "pc-retail-resource-graph-full-incoming-edge-projection-v1",
+        "read_only": True,
+        "write_performed": False,
+        "projection_summary": {
+            "source_filtered_edge_count": 5,
+            "graph_node_incoming_edge_count": 4,
+            "unresolved_import_target_incoming_edge_count": 1,
+        },
+        "source_catalog_metadata": {
+            "filters": {
+                "exact_target_resource_ids": ids,
+                "resource_graph_node_resource_ids": 2,
+                "resource_graph_unresolved_import_target_ids": 1,
+                "resource_graph_unresolved_import_target_resource_ids": [UNRESOLVED],
+                "resource_graph_resource_ids": 3,
+            },
+        },
+        "target_matches_in_scanned_bundles_by_resource_id": locations,
+        "matched_resource_graph_nodes_by_resource_id": node_uses,
+        "matched_unresolved_imports_by_resource_id": {UNRESOLVED: [{"resource_id": UNRESOLVED}]},
+        "edges": edges,
+    }
+
+
+class IncomingOwnershipAuditTests(unittest.TestCase):
+    def test_groups_node_edges_by_target_and_source_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            input_path = root / "archive.json"
+            output_path = root / "audit.json"
+            input_path.write_text(json.dumps(_archive(), separators=(",", ":")), encoding="utf-8")
+
+            result = audit_incoming_ownership(input_path, output_path, expected_sha256=None)
+            audit = json.loads(output_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["total_source_archive_edges"], 5)
+        self.assertEqual(result["graph_node_incoming_edges"], 4)
+        self.assertEqual(result["unresolved_target_edges_preserved_but_not_aggregated"], 1)
+        self.assertEqual(result["graph_node_targets_audited"], 2)
+        self.assertEqual(result["distinct_source_resource_ids_to_graph_nodes"], 4)
+        self.assertEqual(result["distinct_source_bundles_to_graph_nodes"], 4)
+
+        target_a = next(item for item in audit["target_audits"] if item["resource_id"] == NODE_A)
+        self.assertEqual(target_a["incoming_edge_count"], 3)
+        self.assertEqual(target_a["foreign_source_vehicle_ids"], [123456])
+        self.assertEqual(target_a["incoming_reference_class"], "cross_vehicle_reference")
+        self.assertEqual(target_a["non_vehicle_bundle_incoming_edge_count"], 1)
+        self.assertEqual(len(target_a["source_bundles"]), 3)
+
+        target_b = next(item for item in audit["target_audits"] if item["resource_id"] == NODE_B)
+        self.assertEqual(target_b["incoming_edge_count"], 1)
+        self.assertEqual(target_b["incoming_reference_class"], "gt_r_vehicle_sources_only")
+
+    def test_rejects_archive_when_projection_edge_counts_do_not_reconcile(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            value = _archive()
+            value["projection_summary"]["graph_node_incoming_edge_count"] = 99
+            input_path = root / "archive.json"
+            output_path = root / "audit.json"
+            input_path.write_text(json.dumps(value, separators=(",", ":")), encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "edge totals do not reconcile"):
+                audit_incoming_ownership(input_path, output_path, expected_sha256=None)
+
+            self.assertFalse(output_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
