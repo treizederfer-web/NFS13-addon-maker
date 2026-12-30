@@ -132,6 +132,11 @@ foreach ($sourcePath in @($SourceHiPath, $SourceLoPath)) {
         throw "A source pair path must identify the native game bundle, not a mods copy: $sourcePath"
     }
 }
+$sourceHiLeaf = [System.IO.Path]::GetFileName($SourceHiPath.Replace('/', '\'))
+$sourceLoLeaf = [System.IO.Path]::GetFileName($SourceLoPath.Replace('/', '\'))
+if ($sourceHiLeaf -ine 'VEH_435169_HI.BNDL' -or $sourceLoLeaf -ine 'VEH_435169_LO.BNDL') {
+    throw 'Source paths must point to VEH_435169_HI.BNDL and VEH_435169_LO.BNDL respectively.'
+}
 if ($SourceHiPath -eq $SourceLoPath) {
     throw 'HI and LO source paths must be different files.'
 }
