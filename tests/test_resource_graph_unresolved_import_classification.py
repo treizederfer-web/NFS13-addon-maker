@@ -227,7 +227,7 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
         )
 
     def test_source_bundle_paths_reject_parent_traversal(self):
-        target = 0x010000000000426D8
+        target = 0x01000000000426D8
         graph = make_graph([target])
         catalog = {
             "profile": "pc-retail-bndl-import-reference-catalog-v1",
