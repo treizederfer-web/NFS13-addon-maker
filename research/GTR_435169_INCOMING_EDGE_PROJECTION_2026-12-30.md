@@ -97,6 +97,24 @@ Le script imprime :
 
 Publier ensuite le JSON résultat dans dumps-and-other-files/main et transmettre son URL.
 
+## Résultat de la première génération locale — 30 décembre 2026
+
+L'exécution locale a réussi après le correctif import-path, depuis le répertoire du kit.
+Aucun scan BNDL n'a été relancé et le fichier brut n'a pas été modifié.
+
+Compteurs :
+- arêtes préservées : **167 892** ;
+- vers les 241 IDs de nœuds : **120 002** ;
+- vers les 94 cibles unresolved : **47 890** ;
+- ResourceID sources distincts : **11 622** ;
+- BNDL sources distincts : **479**.
+
+Fichier généré : `gtr-435169-graph-incoming-edge-provenance-v1.json`
+- taille : **63 815 284 octets** ;
+- SHA-256 : `42c00db9457ef03e3bfb35fbf4d0ca5adc0ccb68f802099cd33ecda084fffbd6`.
+
+Les compteurs correspondent exactement aux valeurs attendues et l'outil a terminé normalement. Le fichier est encore local : publier le JSON dans `treizederfer-web/dumps-and-other-files` sur `main`, puis fournir son URL pour l'inspection distante.
+
 ## Feu vert pour suppression du raw 9 Go
 
 Pas encore autorisé. Attendre que le JSON projeté soit publié puis vérifié :
