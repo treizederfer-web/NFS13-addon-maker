@@ -67,3 +67,12 @@ Publier gtr-435169-incoming-edge-ownership-audit-v1.json dans dumps-and-other-fi
 5. résolution effective dans le ResourceManager.
 
 Aucun nouveau scan BNDL, dump ou test runtime n'est nécessaire pour cette étape.
+
+
+## Limite d'exécution GitHub Actions — vérifiée
+
+Une tentative a été faite pour exécuter le traitement sur un runner public, avec checkout sparse du dépôt source. Elle échoue avant le lancement Python : dumps-and-other-files est privé et le GITHUB_TOKEN du dépôt Addon Maker ne possède pas accès en lecture à ce dépôt. Les logs du run 52780931173 confirment « Repository not found » pendant le second checkout.
+
+Le workflow temporaire a été supprimé du dépôt (commit 6b90314a76b2fc4d7de1912f9189e7d2c16daeba). Ne pas le réintroduire sans fournir un accès cross-repository autorisé, par exemple un secret/token approprié. Les tests de l'outil lui-même restent verts (CI 52779926070 et 52780073062).
+
+**Conclusion opérationnelle :** l'unique exécution restante doit être faite dans le clone local déjà autorisé, sur le JSON compact de 63,8 MB. Elle ne touche pas au jeu ni aux BNDL. La commande PowerShell ci-dessus est l'unique demande utilisateur nécessaire.
