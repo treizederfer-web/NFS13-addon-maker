@@ -551,6 +551,14 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             compact["summary"]["resource_graph_unresolved_target_edges_after_compaction"],
             1,
         )
+        self.assertEqual(compact["summary"]["filtered_import_edges"], 1)
+        self.assertEqual(
+            compact["summary"]["filtered_import_edges_before_unresolved_compaction"],
+            2,
+        )
+        self.assertEqual(compact["summary"]["full_scan_filtered_import_edges"], 2)
+        self.assertEqual(compact["summary"]["edges_resolved_in_scanned_root"], 1)
+        self.assertEqual(compact["summary"]["edges_unresolved_in_scanned_root"], 0)
         self.assertEqual(compact["compaction"]["edge_projection"], [
             "target_resource_id", "source_bundle", "source_type_id"
         ])
