@@ -19,6 +19,9 @@ from research.inspect_resource_graph_target_payloads import (
     _write_json,
     inspect_resource_graph_target_payloads,
 )
+from research.inspect_resource_id_closure_layer import (
+    inspect_next_resource_id_closure_layer,
+)
 
 
 def make_bndl(resources, *, entry_offset=0x70, compressed=False):
@@ -714,6 +717,103 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             raw = path.read_bytes()
             self.assertTrue(raw.endswith(bytes([10])))
             self.assertEqual(json.loads(raw), {"ok": True, "count": 94})
+
+    def test_resource_id_closure_walks_next_layer_and_stops_cycles(self):
+        seed_id = 0x0100000000007101
+        layer_one_id = 0x0100000000007102
+        layer_two_id = 0x0100000000007103
+
+        layer_one_global = owner_resource(
+            layer_one_id,
+            0x301,
+            [seed_id, layer_two_id],
+            stream=0,
+        )
+        layer_one_mod = plain_resource(layer_one_id, 0x301, stream=0)
+        layer_two = plain_resource(layer_two_id, 0x001, stream=0)
+
+        seed_manifest = {
+            "profile": "pc-retail-resource-graph-target-payload-inspection-v1",
+            "read_only": True,
+            "write_performed": False,
+            "source_vehicle_id": 435169,
+            "targets": [{"resource_id": f"0x{seed_id:016X}"}],
+            "closure_visited_resource_ids": [f"0x{seed_id:016X}"],
+            "resource_copies": [{
+                "resource_id": f"0x{seed_id:016X}",
+                "resource_type_id": "0x2",
+                "bundle": "SEED.BNDL",
+                "outgoing_imports": [{
+                    "import_index": 0,
+                    "target_resource_id": f"0x{layer_one_id:016X}",
+                    "raw_offset": "0x00000010",
+                    "offset": "0x00000010",
+                }],
+            }],
+        }
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            global_dir = root / "GLOBAL"
+            global_dir.mkdir()
+            (global_dir / "GLOBAL.BNDL").write_bytes(
+                make_bndl([layer_one_global], compressed=True)
+            )
+            mods_dir = root / "mods" / "Example"
+            mods_dir.mkdir(parents=True)
+            (mods_dir / "COPY.BNDL").write_bytes(
+                make_bndl([layer_one_mod])
+            )
+            sound_dir = root / "SOUND"
+            sound_dir.mkdir()
+            (sound_dir / "NEXT.BNDL").write_bytes(
+                make_bndl([layer_two])
+            )
+
+            first_layer = inspect_next_resource_id_closure_layer(
+                root,
+                seed_manifest,
+            )
+
+            self.assertEqual(first_layer["summary"]["next_layer_target_resource_ids"], 1)
+            self.assertEqual(first_layer["summary"]["targets_found_in_resource_tables"], 1)
+            self.assertEqual(first_layer["summary"]["resource_table_copy_rows_inspected"], 2)
+            self.assertEqual(first_layer["summary"]["outgoing_import_references"], 2)
+            self.assertEqual(
+                first_layer["closure_visited_resource_ids"],
+                [
+                    f"0x{seed_id:016X}",
+                    f"0x{layer_one_id:016X}",
+                ],
+            )
+            target_row = first_layer["targets"][0]
+            self.assertFalse(target_row["payload_chunks_identical_across_copies"])
+            self.assertEqual(
+                target_row["outgoing_import_target_resource_ids"],
+                [f"0x{seed_id:016X}", f"0x{layer_two_id:016X}"],
+            )
+
+            second_layer = inspect_next_resource_id_closure_layer(
+                root,
+                first_layer,
+            )
+
+        self.assertEqual(second_layer["seed_metadata"]["seed_unique_outgoing_target_ids"], 2)
+        self.assertEqual(second_layer["seed_metadata"]["seed_targets_already_visited"], 1)
+        self.assertEqual(second_layer["summary"]["next_layer_target_resource_ids"], 1)
+        self.assertEqual(second_layer["summary"]["targets_found_in_resource_tables"], 1)
+        self.assertEqual(
+            second_layer["targets"][0]["resource_id"],
+            f"0x{layer_two_id:016X}",
+        )
+        self.assertEqual(
+            second_layer["closure_visited_resource_ids"],
+            [
+                f"0x{seed_id:016X}",
+                f"0x{layer_one_id:016X}",
+                f"0x{layer_two_id:016X}",
+            ],
+        )
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
         target = 0x0100000000002001
