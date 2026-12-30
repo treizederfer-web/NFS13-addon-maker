@@ -712,7 +712,7 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             path = Path(temp) / "inspection.json"
             _write_json(path, {"ok": True, "count": 94})
             raw = path.read_bytes()
-            self.assertTrue(raw.endswith(b"\\n"))
+            self.assertTrue(raw.endswith(bytes([10])))
             self.assertEqual(json.loads(raw), {"ok": True, "count": 94})
 
     def test_classifier_rejects_missing_exact_filter_coverage(self):
