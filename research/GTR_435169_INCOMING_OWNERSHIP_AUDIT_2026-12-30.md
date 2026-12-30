@@ -33,29 +33,27 @@ Ces classes sont des indices statiques, pas des décisions automatiques d'owners
 
 Les 47 890 arêtes unresolved restent intactes dans le compact source et sont comptées/validées par l'outil, mais ne sont pas agrégées dans cette passe ciblée sur les 241 nœuds.
 
-## Exécution locale unique — aucune lecture BNDL
+## Exécution — effectuée dans GitHub Actions, aucun PC requis
 
-Après le pull du dépôt Addon Maker, lancer depuis PowerShell :
+L'exécution locale proposée dans la première version de cette procédure est désormais supersédée. Elle avait été nécessaire seulement parce que le connecteur ne pouvait pas renvoyer en une fois le JSON minifié de 63,8 MB. Une tentative sur le runner public Addon Maker ne pouvait pas lire le dépôt privé source.
 
-~~~powershell
-$root = "D:\EA\Tools\NFS13-Addon-Maker-v0.2.0a3\nfs13-addon-maker"
-git -C "$root" pull --ff-only origin main
-git -C "$root" rev-parse --short HEAD
+La voie correcte a été mise en place dans le dépôt privé dumps-and-other-files :
+- workflow : .github/workflows/audit-gtr-incoming-ownership.yml ;
+- dernier commit du workflow : 5cbb873b4ba2f75e2af7c595884104aaef448334 ;
+- le workflow checkout le compact dans son propre dépôt, puis checkout le code public Addon Maker ;
+- run 52783672680, run number 6 : **success**, y compris génération et commit du rapport sur main.
 
-$archive = "D:\EA\mw2012-research\_publish-dumps-and-other-files\gtr-435169-graph-incoming-edge-provenance-v1.json"
-$output = "D:\EA\mw2012-research\_publish-dumps-and-other-files\gtr-435169-incoming-edge-ownership-audit-v1.json"
+**Aucune commande PC, aucun scan BNDL, aucun accès au jeu et aucun test runtime ne sont nécessaires pour refaire cet audit.** Le rapport dérivé est déjà publié dans dumps-and-other-files/main.
 
-py -3.11 "$root\research\audit_resource_graph_incoming_ownership.py" --input-archive "$archive" --output "$output"
-~~~
+### Corrections de robustesse appliquées
 
-Cette commande :
-- vérifie par défaut le SHA-256 source exact 42c00db9457ef03e3bfb35fbf4d0ca5adc0ccb68f802099cd33ecda084fffbd6 ;
-- lit le compact en streaming, une arête à la fois ;
-- vérifie les compteurs totaux et la partition 241/94 ;
-- écrit uniquement le rapport compact demandé ;
-- ne modifie pas l'archive source et n'ouvre aucun BNDL.
+Deux défauts rencontrés lors de la première tentative ont été corrigés dans Addon Maker main :
+1. La liste des IDs de nœuds du graphe est maintenant dérivée de l'ensemble exact de cibles moins les 94 unresolved IDs, plutôt que des seules clés des tables de provenance. Un nœud sans arête entrante reste ainsi dans le rapport, sans être pris pour un ID manquant.
+2. Le lecteur JSON streaming ne perd plus un objet qui se termine exactement à une frontière de bloc de lecture. Les nombres coupés entre deux blocs continuent d'être recomposés.
 
-Sortie attendue à vérifier : 167 892 arêtes lues, 120 002 arêtes vers nœuds graph, 47 890 unresolved préservées/non agrégées, 241 cibles auditées. Les nombres de sources/BNDL propres aux 120 002 arêtes seront calculés par le script et ne doivent pas être anticipés à partir des 11 622 / 479 compteurs qui couvrent les 167 892 arêtes complètes.
+Tests :
+- CI parser/limites de chunks : run 52782844293, success ;
+- CI dernière version de l'audit base/mod : run 52783428621, success.
 
 ## Suite
 
@@ -69,10 +67,54 @@ Publier gtr-435169-incoming-edge-ownership-audit-v1.json dans dumps-and-other-fi
 Aucun nouveau scan BNDL, dump ou test runtime n'est nécessaire pour cette étape.
 
 
-## Limite d'exécution GitHub Actions — vérifiée
+## Limite du runner public — historique, contournée
 
-Une tentative a été faite pour exécuter le traitement sur un runner public, avec checkout sparse du dépôt source. Elle échoue avant le lancement Python : dumps-and-other-files est privé et le GITHUB_TOKEN du dépôt Addon Maker ne possède pas accès en lecture à ce dépôt. Les logs du run 52780931173 confirment « Repository not found » pendant le second checkout.
+Le run public initial 52780931173 a échoué avant Python parce que le GITHUB_TOKEN de NFS13-addon-maker ne pouvait pas cloner le dépôt privé dumps-and-other-files (« Repository not found »). Le workflow public temporaire a été supprimé dans le commit Addon Maker 6b90314a76b2fc4d7de1912f9189e7d2c16daeba.
 
-Le workflow temporaire a été supprimé du dépôt (commit 6b90314a76b2fc4d7de1912f9189e7d2c16daeba). Ne pas le réintroduire sans fournir un accès cross-repository autorisé, par exemple un secret/token approprié. Les tests de l'outil lui-même restent verts (CI 52779926070 et 52780073062).
+Ce blocage ne s'applique plus : l'audit fonctionne maintenant depuis le workflow exécuté dans le dépôt privé lui-même, qui lit son archive sans token inter-repo privé. Ne pas réintroduire le workflow public.
 
-**Conclusion opérationnelle :** l'unique exécution restante doit être faite dans le clone local déjà autorisé, sur le JSON compact de 63,8 MB. Elle ne touche pas au jeu ni aux BNDL. La commande PowerShell ci-dessus est l'unique demande utilisateur nécessaire.
+## Résultat de l'audit entrant — 30 décembre 2026
+
+Rapport complet publié : dumps-and-other-files/gtr-435169-incoming-edge-ownership-audit-v1.json.
+- Git blob : 5d0d3fe584467177d0fe681991c762119129650f ;
+- taille : 10 139 439 octets ;
+- archive source vérifiée par SHA-256 42c00db9457ef03e3bfb35fbf4d0ca5adc0ccb68f802099cd33ecda084fffbd6.
+
+Résumé :
+- 167 892 arêtes d'entrée totales dans l'archive source ;
+- 120 002 arêtes vers 241 IDs de nœuds ; 47 890 arêtes vers 94 unresolved restent conservées mais non agrégées ;
+- 237/241 nœuds avec une ou plusieurs références entrantes ; quatre sans référence entrante ;
+- 10 735 ResourceID sources distincts et 478 BNDL sources distincts ;
+- 55 cibles ont au moins une référence cross-vehicle provenant du jeu de base, depuis 103 véhicules vanilla distincts ;
+- 86 cibles supplémentaires ont des références cross-vehicle provenant uniquement de mods, depuis 14 IDs véhicule mod distincts ;
+- sur le jeu de base seul : 55 cross-vehicle, 182 références venant uniquement de VEH_435169, quatre racines sans référence entrante dans le catalogue.
+
+### Cinq SamplerState fortement partagés
+
+Les cinq nœuds SamplerState (BNDL type 0x007) du graphe HI/LO ont tous des références entrantes depuis d'autres véhicules vanilla :
+
+| ResourceID | Arêtes entrantes | BNDL source / copies ResourceTable | Véhicules vanilla externes |
+|---|---:|---:|---:|
+| 0x000000000A6A777F | 80 066 | 403 | 103 |
+| 0x000000002F914FD5 | 27 466 | 400 | 103 |
+| 0x000000002E0D7D60 | 393 | 212 | 103 |
+| 0x000000006DD82A74 | 393 | 212 | 103 |
+| 0x000000009A8CB689 | 213 | 213 | 100 |
+
+Les deux premiers représentent ensemble 107 532 des 120 002 références vers les nœuds du graphe (~89,6 %). Ils sont présents dans de nombreux BNDL VEHICLES et HAWAII, plus des bundles global, gameplay, characters, EN_US et mods. Il s'agit des meilleurs candidats game-shared de ce profil GT-R. L'audit ne compare toutefois pas les payloads de toutes leurs copies et ne révèle pas le gagnant ResourceManager : ne pas les canonicaliser ou réécrire sur cette seule preuve.
+
+### Quatre racines sans arête entrante
+
+Le document GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md identifie ces IDs comme racines :
+- 0x010000000006A3E1 — Genesys.Gen.VehicleComponent ;
+- 0x010000020006A3E1 — Genesys.Gen.RaceCarPhysicalDefinition ;
+- 0x010100010006A3E1 — VehicleGraphicsSpec HI ;
+- 0x010200010006A3E1 — VehicleGraphicsSpec LO.
+
+Le compact entrant ne crée pas de clé de provenance pour un ID sans arête ; l'audit marque désormais explicitement la provenance de ces quatre cibles comme indisponible dans cette projection. Leur absence d'arête entrante est normale pour ces racines, et ne signifie ni ressource manquante ni absence d'ownership.
+
+### Portée / limites de preuve
+
+Les chemins source identifient les véhicules lexicalement via VEH_<id>. Les références entrantes et présences ResourceTable sont des preuves statiques de réutilisation/référencement, pas de l'ordre de montage, du payload gagnant ni de l'ownership légal/fonctionnel d'un package. La frontière game_shared/package_owned reste à finaliser après inspection des payloads divergents et reverse de ResourceManager/contexts.
+
+Prochaine recherche statique : priorité ResourceManager et montage des trois bundles SHADERS.BNDL / SHADERS0.BNDL / SHADERS1.BNDL pour les 13 Shader 0x053 et 25 VertexProgramState 0x004 à variantes vanilla. Aucun nouveau test PC n'est requis à ce stade.
