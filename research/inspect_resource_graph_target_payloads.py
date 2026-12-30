@@ -124,8 +124,8 @@ def _hash_chunk(
                     uncompressed_hash.update(output)
                     uncompressed_total += len(output)
                 pending = decompressor.unconsumed_tail
-                if decompressor.eof:
-                    trailing_bytes += len(pending)
+                    if decompressor.eof:
+                    trailing_bytes += len(decompressor.unused_data)
                     pending = b""
                     if remaining:
                         # Remaining stored bytes are trailing data after the zlib stream.
