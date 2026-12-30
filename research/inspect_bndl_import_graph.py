@@ -457,6 +457,7 @@ def build_import_catalog(
             "All 64-bit IDs and every duplicate target candidate are preserved."
         ),
         "bndl_root": str(bndl_root),
+        "discovered_bundle_paths": [path.relative_to(bndl_root).as_posix() for path in paths],
         "source_reports": [str(path) for path in (report_paths or [])],
         "source_resource_graph_reports": [
             str(path) for path in (resource_graph_report_paths or [])
