@@ -64,15 +64,50 @@ def _source_pair_basenames(
     return normalized
 
 
-def _location_category(bundle: str, source_names: set[str]) -> str:
+def _source_pair_paths(overrides: list[str] | None) -> set[str]:
+    if not overrides:
+        return set()
+    normalized: set[str] = set()
+    for value in overrides:
+        candidate = value.replace("\\", "/").strip("/")
+        path = PurePosixPath(candidate)
+        if (
+            not candidate
+            or path.is_absolute()
+            or any(part in {"", ".", ".."} for part in candidate.split("/"))
+            or not candidate.casefold().endswith(".bndl")
+        ):
+            raise ValueError(
+                "source bundle paths must be normalized relative BNDL paths "
+                "without '.' or '..' components"
+            )
+        normalized.add(path.as_posix().casefold())
+    return normalized
+
+
+def _location_category(
+    bundle: str,
+    source_names: set[str],
+    source_paths: set[str] | None = None,
+) -> str:
     normalized = bundle.replace("\\", "/").strip("/")
     parts = [part.casefold() for part in normalized.split("/") if part]
     basename = parts[-1] if parts else ""
+    normalized_path = "/".join(parts)
+    exact_source_path = source_paths or set()
 
     # A same-named source BNDL staged under mods is still a mod copy.
     if "mods" in parts:
         return "mods"
-    if basename in source_names:
+    # Exact relative paths take precedence over names. When path mode is used,
+    # other copies sharing the source basename are not the source pair.
+    if exact_source_path:
+        if normalized_path in exact_source_path:
+            return "source_pair"
+    elif basename in source_names:
+        # Legacy basename mode is retained for existing callers. New full-root
+        # scans should pass --source-bundle-path to avoid false source matches
+        # from archived copies staged outside their original directory.
         return "source_pair"
     if VEHICLE_BUNDLE_NAME.fullmatch(basename):
         return "other_vehicle"
@@ -177,6 +212,7 @@ def _classify_locations(
     target_matches: list[dict[str, Any]],
     edges: list[dict[str, Any]],
     source_names: set[str],
+    source_paths: set[str],
 ) -> dict[str, Any]:
     rid = target["resource_id"]
     locations: dict[tuple[str, str, int], dict[str, Any]] = {}
@@ -188,7 +224,7 @@ def _classify_locations(
         bundle = str(match.get("bundle", ""))
         type_id = str(match.get("type_id", "<unknown>"))
         stream = int(match.get("stream", 0))
-        category = _location_category(bundle, source_names)
+        category = _location_category(bundle, source_names, source_paths)
         key = (bundle, type_id, stream)
         locations[key] = {
             "bundle": bundle,
@@ -281,6 +317,7 @@ def classify_resource_graph_unresolved_imports(
     import_catalog: dict[str, Any],
     *,
     source_bundle_names: list[str] | None = None,
+    source_bundle_paths: list[str] | None = None,
 ) -> dict[str, Any]:
     if import_catalog.get("profile") != IMPORT_PROFILE:
         raise ValueError(f"unsupported import catalogue profile {import_catalog.get('profile')!r}")
@@ -345,11 +382,25 @@ def classify_resource_graph_unresolved_imports(
             f"(missing={missing[:8]}, extra={extra[:8]})"
         )
 
-    source_names = _source_pair_basenames(
-        graph_metadata["source_vehicle_id"], source_bundle_names
-    )
+    if source_bundle_names and source_bundle_paths:
+        raise ValueError(
+            "choose either source_bundle_names or source_bundle_paths, not both"
+        )
+    source_paths = _source_pair_paths(source_bundle_paths)
+    if source_paths:
+        source_names: set[str] = set()
+    else:
+        source_names = _source_pair_basenames(
+            graph_metadata["source_vehicle_id"], source_bundle_names
+        )
     resources = [
-        _classify_locations(target, match_map[target["resource_id"]], edges, source_names)
+        _classify_locations(
+            target,
+            match_map[target["resource_id"]],
+            edges,
+            source_names,
+            source_paths,
+        )
         for _, target in sorted(targets.items())
     ]
 
@@ -366,6 +417,7 @@ def classify_resource_graph_unresolved_imports(
         "resource_graph_profile": graph_metadata["profile"],
         "global_import_profile": import_catalog["profile"],
         "source_bundle_basenames": sorted(source_names),
+        "source_bundle_paths": sorted(source_paths),
         "resource_graph_summary": graph_metadata,
         "global_scan_summary": summary,
         "summary": {
@@ -396,7 +448,19 @@ def main() -> int:
         "--source-bundle-name",
         action="append",
         default=[],
-        help="Exact source HI/LO BNDL basename; repeat to override VEH_<id>_HI/LO defaults.",
+        help=(
+            "Legacy exact source HI/LO BNDL basename; repeat to override "
+            "VEH_<id>_HI/LO defaults. Ambiguous when duplicate basenames exist."
+        ),
+    )
+    parser.add_argument(
+        "--source-bundle-path",
+        action="append",
+        default=[],
+        help=(
+            "Exact source HI/LO BNDL path relative to the scanned --bndl-root; "
+            "repeat once for HI and LO. Preferred when duplicate basenames exist."
+        ),
     )
     parser.add_argument(
         "--output",
@@ -409,7 +473,10 @@ def main() -> int:
         graph = _load_json(args.resource_graph_report)
         imports = _load_json(args.global_import_report)
         result = classify_resource_graph_unresolved_imports(
-            graph, imports, source_bundle_names=args.source_bundle_name or None
+            graph,
+            imports,
+            source_bundle_names=args.source_bundle_name or None,
+            source_bundle_paths=args.source_bundle_path or None,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
