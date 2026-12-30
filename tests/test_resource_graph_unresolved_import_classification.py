@@ -382,6 +382,7 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             (source_pair / "VEH_435169_HI.BNDL").write_bytes(make_bndl([
                 owner_resource(0x010000020000A100, 0x106, targets),
             ]))
+            (source_pair / "VEH_435169_LO.BNDL").write_bytes(make_bndl([]))
             (root / "SOUND").mkdir()
             (root / "SOUND" / "GLOBAL.BNDL").write_bytes(make_bndl([
                 plain_resource(target_global, 0x15, stream=0),
@@ -462,6 +463,7 @@ class ResourceGraphUnresolvedImportClassificationTests(unittest.TestCase):
             (root / "VEHICLES" / "VEH_435169_HI.BNDL").write_bytes(
                 make_bndl([plain_resource(0x0100000000004AAA, 0x106)])
             )
+            (root / "VEHICLES" / "VEH_435169_LO.BNDL").write_bytes(make_bndl([]))
             (root / "SOUND").mkdir()
             (root / "SOUND" / "GLOBAL.BNDL").write_bytes(
                 make_bndl([plain_resource(target, 0x15, stream=0)])
