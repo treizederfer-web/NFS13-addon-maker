@@ -1,0 +1,240 @@
+"""Finalize a full-root ResourceGraph scan without PowerShell parsing the large JSON.
+
+The raw scanner catalogue is kept unchanged. This utility writes a compact second
+catalogue containing only edges whose exact full ResourceID is one of the
+ResourceGraph unresolved import targets, then classifies those targets.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path, PurePosixPath
+import sys
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from research.classify_resource_graph_unresolved_imports import (
+    _graph_unresolved_targets,
+    classify_resource_graph_unresolved_imports,
+)
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}: JSON root must be an object")
+    return value
+
+
+def _rid(value: Any, label: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{label}: boolean is not a ResourceID")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = int(value, 16)
+        except ValueError as exc:
+            raise ValueError(f"{label}: invalid ResourceID {value!r}") from exc
+    else:
+        raise ValueError(f"{label}: missing or invalid ResourceID")
+    if not 0 < parsed <= 0xFFFFFFFFFFFFFFFF:
+        raise ValueError(f"{label}: ResourceID outside nonzero uint64 range")
+    return parsed
+
+
+def compact_catalog_to_unresolved_targets(
+    graph: dict[str, Any],
+    catalog: dict[str, Any],
+) -> dict[str, Any]:
+    """Return a shallow catalog copy whose edge array contains only 94-target edges."""
+    targets, _metadata = _graph_unresolved_targets(graph)
+    target_ids = set(targets)
+    expected_ids = [f"0x{value:016X}" for value in sorted(target_ids)]
+
+    filters = catalog.get("filters")
+    if not isinstance(filters, dict):
+        raise ValueError("global import catalogue lacks filters")
+    if filters.get("resource_graph_unresolved_import_target_ids") != len(expected_ids):
+        raise ValueError(
+            "global import catalogue unresolved target count does not match ResourceGraph "
+            f"({filters.get('resource_graph_unresolved_import_target_ids')} != {len(expected_ids)})"
+        )
+    reported = filters.get("resource_graph_unresolved_import_target_resource_ids")
+    if not isinstance(reported, list):
+        raise ValueError("global import catalogue lacks exact unresolved ResourceGraph target IDs")
+    normalized_reported = sorted({
+        f"0x{_rid(value, 'catalogue unresolved target'):016X}"
+        for value in reported
+    })
+    if normalized_reported != expected_ids:
+        raise ValueError("global import catalogue exact unresolved target-ID coverage does not match ResourceGraph")
+
+    original_edges = catalog.get("edges")
+    if not isinstance(original_edges, list):
+        raise ValueError("global import catalogue edges must be an array")
+
+    kept_edges = [
+        edge for edge in original_edges
+        if _rid(edge.get("target_resource_id"), "import edge target") in target_ids
+    ]
+    resolved = sum(1 for edge in kept_edges if edge.get("target_resolved_in_scan") is True)
+    unique_with_edges = {
+        f"0x{_rid(edge.get('target_resource_id'), 'import edge target'):016X}"
+        for edge in kept_edges
+    }
+
+    compact = dict(catalog)
+    compact["filters"] = dict(filters)
+    compact["filters"]["exact_target_resource_ids"] = expected_ids
+    compact["edges"] = kept_edges
+    compact["summary"] = dict(catalog.get("summary", {}))
+    summary = compact["summary"]
+    summary["filtered_import_edges_before_unresolved_compaction"] = len(original_edges)
+    summary["filtered_import_edges"] = len(kept_edges)
+    summary["edges_resolved_in_scanned_root"] = resolved
+    summary["edges_unresolved_in_scanned_root"] = len(kept_edges) - resolved
+    summary["edges_with_multiple_target_candidates"] = sum(
+        1 for edge in kept_edges
+        if int(edge.get("target_match_count", 0)) > 1
+    )
+    summary["resource_graph_unresolved_targets_with_import_edges"] = len(unique_with_edges)
+    compact["scan_method"] = (
+        str(catalog.get("scan_method", "")).rstrip()
+        + "; final classification catalogue retains only import edges targeting "
+        "the exact unresolved ResourceGraph target set"
+    )
+    compact["compaction"] = {
+        "profile": "pc-retail-resource-graph-unresolved-edges-only-v1",
+        "target_resource_id_count": len(expected_ids),
+        "edges_before": len(original_edges),
+        "edges_after": len(kept_edges),
+        "raw_catalogue_preserved": True,
+    }
+    return compact
+
+
+def _choose_source_paths(
+    graph: dict[str, Any],
+    catalog: dict[str, Any],
+    overrides: list[str] | None,
+) -> list[str]:
+    if overrides:
+        if len(overrides) != 2:
+            raise ValueError("provide exactly two --source-bundle-path values: HI and LO")
+        return overrides
+
+    source_id = graph.get("source_vehicle_id")
+    if not isinstance(source_id, int):
+        raise ValueError("ResourceGraph report lacks integer source_vehicle_id")
+    paths = catalog.get("discovered_bundle_paths")
+    if not isinstance(paths, list):
+        raise ValueError("global import catalogue lacks discovered_bundle_paths")
+
+    selected: list[str] = []
+    diagnostics: list[str] = []
+    for suffix in ("HI", "LO"):
+        expected = f"VEH_{source_id}_{suffix}.BNDL".casefold()
+        all_matches = [
+            value for value in paths
+            if isinstance(value, str) and PurePosixPath(value.replace("\\", "/")).name.casefold() == expected
+        ]
+        native_matches = [
+            value for value in all_matches
+            if "mods" not in {part.casefold() for part in PurePosixPath(value.replace("\\", "/")).parts}
+        ]
+        if len(native_matches) != 1:
+            diagnostics.append(
+                f"{suffix} candidates (excluding mods): {native_matches}; all basename matches: {all_matches}"
+            )
+        else:
+            selected.append(native_matches[0])
+    if diagnostics:
+        raise ValueError(
+            "native source pair is not unique. Inspect discovered_bundle_paths and rerun "
+            "with two explicit --source-bundle-path arguments. " + " | ".join(diagnostics)
+        )
+    return selected
+
+
+def finalize(
+    graph: dict[str, Any],
+    full_catalog: dict[str, Any],
+    *,
+    source_bundle_paths: list[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    compact = compact_catalog_to_unresolved_targets(graph, full_catalog)
+    selected_paths = _choose_source_paths(graph, full_catalog, source_bundle_paths)
+    classification = classify_resource_graph_unresolved_imports(
+        graph,
+        compact,
+        source_bundle_paths=selected_paths,
+    )
+    return compact, classification, selected_paths
+
+
+def _write_json(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        json.dump(value, output, indent=2, ensure_ascii=False)
+        output.write("\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Compact and classify exact unresolved ResourceGraph targets from a completed full-root BNDL scan."
+    )
+    parser.add_argument("--resource-graph-report", required=True, type=Path)
+    parser.add_argument("--global-import-report", required=True, type=Path)
+    parser.add_argument("--output-catalog", required=True, type=Path)
+    parser.add_argument("--output-classification", required=True, type=Path)
+    parser.add_argument(
+        "--source-bundle-path",
+        action="append",
+        default=[],
+        help="Exact source HI/LO paths relative to the scanned root; repeat exactly twice.",
+    )
+    args = parser.parse_args()
+
+    try:
+        graph = _load_json(args.resource_graph_report)
+        full_catalog = _load_json(args.global_import_report)
+        compact, classification, source_paths = finalize(
+            graph,
+            full_catalog,
+            source_bundle_paths=args.source_bundle_path or None,
+        )
+        _write_json(args.output_catalog, compact)
+        _write_json(args.output_classification, classification)
+    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}")
+        return 2
+
+    scan = compact["summary"]
+    result = classification["summary"]
+    print(f"Native HI source: {source_paths[0]}")
+    print(f"Native LO source: {source_paths[1]}")
+    print(
+        f"Bundles: {scan['bundle_files_scanned']}/{scan['bundle_files_found']}; "
+        f"ResourceTable rows: {scan['resource_table_entries_scanned']}"
+    )
+    print(
+        f"Unresolved target edges retained: "
+        f"{compact['compaction']['edges_after']}/"
+        f"{compact['compaction']['edges_before']}"
+    )
+    print(
+        f"Exact unresolved ResourceIDs classified: "
+        f"{result['unique_unresolved_target_resource_ids']}"
+    )
+    print(f"Classification counts: {result['classification_counts']}")
+    print(f"Compact catalogue: {args.output_catalog.resolve()}")
+    print(f"Classification: {args.output_classification.resolve()}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
