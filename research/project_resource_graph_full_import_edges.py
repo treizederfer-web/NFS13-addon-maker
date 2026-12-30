@@ -173,6 +173,25 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
                             raise ValueError(f"edge targeting {target_key} lacks source_type_id")
                         if not isinstance(source_stream, int) or not isinstance(import_index, int):
                             raise ValueError(f"edge targeting {target_key} lacks source_stream/import_index")
+                        required_edge_fields = {
+                            "raw_offset", "offset", "raw_offset_high_bit", "padding",
+                            "target_low32", "target_match_count", "target_resolved_in_scan",
+                        }
+                        missing_edge_fields = required_edge_fields - set(edge)
+                        if missing_edge_fields:
+                            raise ValueError(
+                                f"edge targeting {target_key} lacks fields {sorted(missing_edge_fields)}"
+                            )
+
+                        expected_low32 = f"0x{target_id & 0xFFFFFFFF:08X}"
+                        if edge.get("target_low32") != expected_low32:
+                            raise ValueError(f"edge target_low32 mismatch for {target_key}")
+                        if not isinstance(edge.get("raw_offset"), int) or not isinstance(edge.get("offset"), int):
+                            raise ValueError(f"edge targeting {target_key} has invalid offsets")
+                        if not isinstance(edge.get("raw_offset_high_bit"), bool):
+                            raise ValueError(f"edge targeting {target_key} has invalid raw_offset_high_bit")
+                        if not isinstance(edge.get("padding"), int):
+                            raise ValueError(f"edge targeting {target_key} has invalid padding")
 
                         matches = edge.get("target_matches_in_scanned_bundles")
                         graph_uses = edge.get("matched_resource_graph_nodes")
@@ -184,6 +203,10 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
                             raise ValueError(f"edge targeting {target_key} lacks ResourceGraph provenance arrays")
                         if not isinstance(report_uses, list):
                             raise ValueError(f"edge targeting {target_key} lacks matched_report_uses array")
+                        if edge.get("target_match_count") != len(matches):
+                            raise ValueError(f"edge target match count mismatch for {target_key}")
+                        if edge.get("target_resolved_in_scan") is not bool(matches):
+                            raise ValueError(f"edge resolved flag mismatch for {target_key}")
 
                         _remember_consistent(target_matches, target_key, matches, label="target matches")
                         _remember_consistent(graph_node_uses, target_key, graph_uses, label="ResourceGraph node provenance")
@@ -232,6 +255,10 @@ def project_full_import_catalogue(input_path: Path, output_path: Path, *, overwr
 
             reader.expect("}")
             reader.finish()
+    except BaseException:
+        if edge_temp_path is not None:
+            edge_temp_path.unlink(missing_ok=True)
+        raise
     finally:
         reader.close()
 
