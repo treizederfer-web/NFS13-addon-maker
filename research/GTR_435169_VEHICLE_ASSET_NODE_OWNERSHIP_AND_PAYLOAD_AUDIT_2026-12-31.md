@@ -182,3 +182,110 @@ This is still a static, one-donor/two-package sample. It does not prove:
 - Source bundle content SHA-256 values are embedded in the JSON report under `summary.bundle_metadata`.
 
 The inspection was read-only. No local PC scan, BNDL write, NFS13Fix runtime change, build or in-game test was performed.
+
+
+## 7. Five high-reuse SamplerState payload copies
+
+A second read-only pass compared the five SamplerState graph nodes (BNDL type **0x007**) against the same four archived HI/LO bundles used above. All five targets are present in both the GT-R source pair and the archived Skyline pair.
+
+| Measure | Result |
+|---|---:|
+| SamplerState ResourceIDs | 5 |
+| Copies inspected | 20 (5 IDs × 4 bundles) |
+| Non-empty chunks hashed | 20 |
+| Stored bytes / uncompressed bytes | 688 / 1,280 |
+| Outgoing import references | 0 |
+| Identical payloads across all observed copies | **5 / 5** |
+| Identical outgoing import tables | **5 / 5** |
+
+Each target has exactly one non-empty chunk 0 of 64 uncompressed bytes; chunks 1–3 are empty. Each full ResourceID has the same uncompressed payload hash in GT-R HI, GT-R LO, Skyline HI and Skyline LO. All five have zero outgoing imports. In this sample, the target copies are therefore byte-identical across both variants and both packages, not merely equal by ResourceID.
+
+The five IDs and their installed-root provenance counts are:
+
+| ResourceID | Incoming edges | Distinct source ResourceIDs | Vehicle IDs represented | ResourceTable match rows |
+|---|---:|---:|---:|---:|
+| 0x000000000A6A777F | 80,066 | 6,851 | 108 | 403 |
+| 0x000000002F914FD5 | 27,466 | 7,847 | 105 | 400 |
+| 0x000000002E0D7D60 | 393 | 277 | 105 | 212 |
+| 0x000000006DD82A74 | 393 | 277 | 105 | 212 |
+| 0x000000009A8CB689 | 213 | 4 | 104 | 213 |
+
+The two most heavily referenced targets have a strong Hawaii/track-source component: 0x000000000A6A777F has 66,012 incoming edges from other:HAWAII, and 0x000000002F914FD5 has 22,805. The total counts must not be interpreted as car-only references. The installed-root catalogue includes mods and is not a clean retail-only inventory.
+
+**Interpretation:** these five SamplerState resources are excellent *unchanged shared-copy candidates* in this four-bundle sample. Their byte identity does not prove that the game always has one globally mounted copy available, nor does it identify the winning ResourceManager context if multiple copies are attached. Keep the payloads and IDs unchanged unless an independently established requirement calls for custom sampler state.
+
+## 8. Full payload comparison of all 55 base cross-vehicle graph nodes
+
+The follow-up audit expanded beyond SamplerState to all 55 GT-R ResourceGraph nodes classified as base-game cross-vehicle. It compared the four exact archived bundles and kept HI-to-HI and LO-to-LO identity separate.
+
+| Measure | Result |
+|---|---:|
+| Base cross-vehicle graph nodes | 55 |
+| Present in GT-R source HI/LO pair | **55** |
+| Present in archived Skyline HI/LO pair | **51** |
+| Present in both package pairs | 51 |
+| Not present in the Skyline pair | 4 |
+| Identical payloads among the 51 comparable IDs | **49** |
+| Divergent payloads among the 51 comparable IDs | **2** |
+| Identical outgoing import tables among the 51 comparable IDs | **51** |
+| Divergent outgoing import tables | **0** |
+| Non-empty chunks hashed | 216 |
+| Stored / uncompressed bytes hashed | 53,943 / 149,728 |
+| Outgoing import references inspected | 2,520 |
+
+### 8.1 Results by BNDL type
+
+| Type | GT-R pair | Skyline pair | Common | Common payload identical | Common payload divergent | Common imports identical |
+|---|---:|---:|---:|---:|---:|---:|
+| SamplerState 0x007 | 5 | 5 | 5 | 5 | 0 | 5 |
+| GenesysObject 0x015 | 44 | 44 | 44 | **44** | 0 | **44** |
+| Material 0x002 | 4 | 2 | 2 | 0 | **2** | 2 |
+| Texture 0x001 | 2 | 0 | 0 | — | — | — |
+| **Total** | **55** | **51** | **51** | **49** | **2** | **51** |
+
+The 44 GenesysObject targets and all five SamplerState targets are byte-identical in both archived package pairs and across HI/LO. Their outgoing import tables are also identical. Together they account for all 49 common unchanged nodes.
+
+### 8.2 The two divergent Material payloads
+
+Two Material resources retain the same full ResourceID in the GT-R and Skyline packages but have different uncompressed chunk 0 bytes. In both cases the 512/336-byte payload differences occur while the exact outgoing import table remains unchanged:
+
+| ResourceID | Payload size | Outgoing imports | Incoming graph edges | Distinct source ResourceIDs | Vehicle IDs represented |
+|---|---:|---:|---:|---:|---:|
+| 0x010000000001EE04 | 512 bytes | 17 | 572 | 427 | 81 |
+| 0x010000000010F156 | 336 bytes | 7 | 32 | 10 | 7 |
+
+Both differences are present in HI-to-HI and LO-to-LO comparisons. This is a concrete case where **the same full ResourceID and the same outgoing import table do not imply identical resource content**. Do not treat either Material as an interchangeable global copy. If separate ADDON packages need distinct versions of these changed payloads at the same time, plan for a collision-checked package-private ResourceID and retarget the references that point to it. The present report does not assign semantic names to the changed payload bytes.
+
+### 8.3 Four targets not copied into the Skyline archive pair
+
+The following IDs are present in the GT-R source HI/LO pair but absent from both Skyline BNDLs:
+
+| ResourceID | Type | Uncompressed chunk sizes | Outgoing imports |
+|---|---|---|---:|
+| 0x010000000009A0E7 | Material 0x002 | 288 bytes | 9 |
+| 0x01000000001108E7 | Material 0x002 | 272 bytes | 5 |
+| 0x010000000016314F | Texture 0x001 | 48 + 128 bytes | 0 |
+| 0x0100000000163150 | Texture 0x001 | 48 + 128 bytes | 0 |
+
+“Absent” is scoped to the two archived Skyline BNDLs only. It does not establish that these resources are absent from the installed game, unavailable at runtime, or unnecessary; another game or mod bundle may supply them. Do not automatically copy, drop or retarget these four IDs from the evidence in this audit alone.
+
+### 8.4 Package implications and limits
+
+The expanded audit sharpens the dependency boundary for this specific sample:
+
+1. **49 unchanged candidates:** five SamplerState and 44 GenesysObject targets can be preserved byte-for-byte with their existing full IDs in a package that intentionally reuses the same content. This remains a copy-identity result, not proof of global runtime availability.
+2. **Two package-specific Materials:** payloads differ but outgoing imports match. If the different versions must coexist, their identities cannot safely be treated as one interchangeable resource. Collision-checked private IDs and incoming-reference retargeting are the conservative design.
+3. **Four not copied:** two Materials and two Textures were omitted from this Skyline pair. Their runtime provider is unknown.
+4. **No import-table divergence among the 51 common IDs:** in this sample, the outgoing dependency topology for every common base-cross node is unchanged, even for the two changed Materials.
+
+The 55-node set is a dependency classification, not a proof that every member is required by every vehicle. The Skyline package is one archived mod sample, the installed-root ownership catalogue includes mods, and the archive comparison does not establish mount order or duplicate ResourceManager resolution. It does not authorize a blanket rewrite of all 55 IDs.
+
+Primary outputs:
+- Five-SamplerState payload report: gtr-435169-sampler-state-payload-copy-comparison-v1.json, blob 07ce1bd8073c81dc4ab81c7279fdd3284721165a.
+- 55-node payload report: gtr-435169-base-cross-node-payload-copy-comparison-v1.json, blob 8d1851994099259e61363449657f344b82737fdd.
+- Tool research/inspect_archived_sampler_state_payload_copies.py, blob db717b8a48b862b6da73c38c22db17fa993560de; tests blob 0b2280a3553a3089e88e7d4e26a1fea4c5c6c240.
+- Tool research/inspect_archived_shared_graph_node_payload_copies.py, blob dabf1d462e85f4cfb97e6271a44b6c984df17416; tests blob c71d3af8bad7cd0ee6a4aec2fa0db4a82bd66693.
+- Addon Maker main commit 180d817d61bde15fe145ecc68fa3f563ec175c11; CI run 52927230204 passed 179 tests.
+- Private archive workflow run 52927309496 succeeded; report commit 3a0e7c048a94101f7f8b9fb20c3e43185164a0bf.
+
+All four BNDLs were read-only. No BNDL was modified and no runtime hook, NFS13Fix build or in-game test was performed.
