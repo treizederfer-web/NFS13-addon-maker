@@ -115,3 +115,18 @@ This audit is a deterministic aggregation of an already-published incoming-edge 
 - Source ResourceGraph and ownership review: `dumps-and-other-files/contexte/GTR_435169_RESOURCE_GRAPH_V3_2026-12-28.md` and the existing per-target ownership JSON.
 
 The report is descriptive only. No package classification was promoted from candidate to a proven runtime ownership state.
+
+
+## Follow-up completed on 31 December 2026 — the rest of the 241-node graph
+
+The broader classification and asset-payload audit has now been completed; see [GTR_435169_VEHICLE_ASSET_NODE_OWNERSHIP_AND_PAYLOAD_AUDIT_2026-12-31.md](GTR_435169_VEHICLE_ASSET_NODE_OWNERSHIP_AND_PAYLOAD_AUDIT_2026-12-31.md).
+
+- The full 241-node evidence buckets are 55 base-game cross-vehicle, 86 mod-only cross-vehicle, 96 GT-R-vehicle-sources-only and four explicit graph roots. The four roots are VehicleComponent `0x010000000006A3E1`, RaceCarPhysicalDefinition `0x010000020006A3E1`, HI VehicleGraphicsSpec `0x010100010006A3E1`, and LO VehicleGraphicsSpec `0x010200010006A3E1`; they are not orphaned nodes.
+- The 71 Renderable/Model/physics asset-type candidates were isolated: 45 Renderable, 16 Model, 5 ConvexHull, 1 Skeleton, 2 AnimationList, 2 PolygonSoupList. None has a base-game cross-vehicle incoming reference in the filtered catalogue. Forty-five are GT-R-only; 26 have mod-only cross-vehicle references.
+- HI/LO remains distinct for those 71: 28 HI-only, 35 LO-only and 8 present in both variants. The 45 Renderables and 16 Models are all present in only one of HI/LO in the source graph.
+- The 71 targets have 129 ResourceTable match rows in the installed-root audit (79 non-mod and 50 mod-side rows). Do not interpret that as 129 unique resources.
+- A separate read-only comparison opened the GT-R source HI/LO pair and one archived Skyline HI/LO mod pair. All 71 targets occur in the GT-R pair; 30 occur in both packages. Among the 30 shared ResourceIDs, 18 have divergent uncompressed payload chunks and 12 are byte-identical. Thirteen also have divergent outgoing import tables; 17 have identical import tables.
+- All 12 identical targets are 3 Models, 5 ConvexHull, 2 AnimationList and 2 PolygonSoupList. The 18 divergent targets are 12 Renderables, 5 Models and the single Skeleton. All 12 shared Renderables differ; 5 of the 8 shared Models differ.
+- The five SamplerState targets and the rest of the 55 base-game cross-vehicle subset still need their own payload/context audit. The 71-node result does not resolve the shared/duplicate SamplerState question or prove ResourceManager precedence.
+
+This advances the package-owned HI/LO 3D/physics candidate isolation, but it does not mark those resources as definitively owned or prove a standalone 3D runtime. The duplicate-context winner, full import closure, PC payload schemas for unknown nodes and actual donorless in-game loading remain open.
