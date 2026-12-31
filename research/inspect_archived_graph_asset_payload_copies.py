@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 import tempfile
+import zlib
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,7 +104,7 @@ def _signature_status(signatures: list[tuple[Any, ...]]) -> str:
 
 def _pair_status(copies: list[dict[str, Any]], prefix: str) -> str:
     signatures = [
-        tuple(copy["payload_signature"])
+        tuple(tuple(chunk) for chunk in copy["payload_signature"])
         for copy in copies
         if copy["bundle_family"] == prefix
     ]
