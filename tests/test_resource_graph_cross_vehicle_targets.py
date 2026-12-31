@@ -61,7 +61,7 @@ def _source() -> dict:
             "sha256": "source-sha", "git_blob_sha": "source-archive-blob",
         },
         "summary": {
-            "graph_node_targets_audited": 4,
+            "graph_node_targets_audited": 241,
             "targets_with_base_cross_vehicle_reference": 3,
         },
         "target_audits": [
