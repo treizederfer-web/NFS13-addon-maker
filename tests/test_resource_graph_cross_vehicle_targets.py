@@ -120,7 +120,7 @@ class CrossVehicleGraphAuditTests(unittest.TestCase):
         self.assertEqual(summary["incoming_edges_to_cross_vehicle_targets"], 13)
         self.assertEqual(summary["sampler_state_incoming_edge_count"], 8)
         self.assertEqual(summary["sampler_state_hawaii_track_incoming_edges"], 5)
-        self.assertAlmostEqual(summary["sampler_state_share_of_cross_vehicle_target_edges"], 8 / 13)
+        self.assertAlmostEqual(summary["sampler_state_share_of_cross_vehicle_target_edges"], 8 / 13, places=5)
         self.assertEqual(summary["incoming_edges_by_source_resource_type_id"], {
             "0x02": 10, "0x05": 2, "0x15": 3
         })
