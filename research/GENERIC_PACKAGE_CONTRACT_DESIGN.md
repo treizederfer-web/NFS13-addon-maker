@@ -575,3 +575,29 @@ Reproduction:
 - Audit script blob 32bbbd8f6841f75424d7bf3f5d184f7172eff846; tests blob 364f727e54e2b9d57cdd6fc368fbbb536a76a223; Addon Maker CI 52921314385 passed (167 tests).
 
 No ResourceID rewrite, bundle mutation, runtime change or in-game validation is included.
+
+## 26. GT-R 435169: 71 vehicle asset nodes and archived payload identity (2026-12-31)
+
+The follow-on report `GTR_435169_VEHICLE_ASSET_NODE_OWNERSHIP_AND_PAYLOAD_AUDIT_2026-12-31.md` classifies all 241 graph nodes and inspects the actual uncompressed chunks/imports for the 71 Renderable/Model/physics asset-type candidates in four archived HI/LO bundles.
+
+- The 241-node evidence buckets are 55 base-game cross-vehicle, 86 mod-only cross-vehicle, 96 GT-R-only and four explicit graph roots.
+- The 71 asset candidate nodes comprise 45 Renderable (`0x005`), 16 Model (`0x051`), 5 ConvexHull (`0x303`), 1 Skeleton (`0x0B2`), 2 AnimationList (`0x0B0`) and 2 PolygonSoupList (`0x060`). None has a base-game cross-vehicle incoming reference in the filtered catalogue; 45 are GT-R-only and 26 have mod-only cross-vehicle references.
+- HI/LO identity remains split: 28 HI-only, 35 LO-only and 8 present in both variants. Renderable and Model IDs are all one-variant-only in this sample.
+- The 71 IDs account for 129 ResourceTable match rows in the installed-root audit (79 non-mod and 50 mod-side rows). These locations do not prove that the matched contexts are mounted or selected.
+- Four archived BNDLs were opened read-only (GT-R HI/LO and one Nissan Skyline 2027 archived HI/LO package). All 71 targets occur in the GT-R source pair; 30 also occur in that Skyline pair. Of those 30, 18 have different uncompressed chunk payloads and 12 are byte-identical.
+- Outgoing imports differ for 13 of the 30 shared ResourceIDs; the other 17 have identical import tables. Five of the 18 payload-divergent resources keep their old import table, so a payload-only/whole-table-only heuristic is unsafe.
+- By type: all 12 shared Renderables differ; 5/8 shared Models differ; all 5 ConvexHull, 2 AnimationList and 2 PolygonSoupList candidates match exactly; the single Skeleton differs in payload while its outgoing import table remains identical.
+- The 12 byte-identical targets are 3 Models, 5 ConvexHull, 2 AnimationList and 2 PolygonSoupList. Equality in these four archives makes them unchanged-copy candidates only; it does not prove a global runtime resource.
+
+**Package compiler consequence:** treat modified Renderable/Model/other asset payloads as package-owned content and allocate deterministic, collision-checked full 64-bit ResourceIDs when converting them into another concurrently attachable ADDON package. Retarget the exact outgoing import graph along with changed payloads. Do not copy donor ResourceIDs unchanged into two distinct vehicle packages on the assumption that equal full IDs imply equal bytes. Preserve HI/LO placement and every alternate archive record.
+
+This is still one donor vehicle plus one archived mod sample. It does not define a universal vehicle graph, prove all 71 nodes are mandatory, or establish which ResourceManager context wins. The five high-degree SamplerState resources and the remaining 55 base-game cross-vehicle nodes still require their own payload/context investigation.
+
+Evidence:
+- Full graph report: `research/GTR_435169_VEHICLE_ASSET_NODE_OWNERSHIP_AND_PAYLOAD_AUDIT_2026-12-31.md`.
+- Classification JSON: `gtr-435169-resource-graph-node-reference-classes-v1.json`, blob `c966613b34c4b560d3231d734deb108ff6982ed8`.
+- Archived chunk/import comparison JSON: `gtr-435169-archived-graph-asset-payload-comparison-v1.json`, blob `7a93ab5d6825c9f2e91cfa639d1f37ee8115b3f3`.
+- Classifier script blob `87eb9cc0f0ba15ce4e4f9c7e57f781a1ea6cbb79`; tests blob `caa96e51bd79ee5ca041df34018498ad070b38dc`.
+- Payload comparison script blob `3438e3ab42701d519c93c0841c266c70ddbab537`; tests blob `7800e9d1d5fca268c88d676eb714dc4e58d00154`.
+- Addon Maker CI run `52923670768` succeeded (173 tests); private archived-bundle workflow run `52923721824` succeeded and published result commit `5b7d0bedc8b7548c74f9db0c3786e8f32e240559`.
+- No runtime source, hooks, builds, BNDL writes or in-game tests are included.
