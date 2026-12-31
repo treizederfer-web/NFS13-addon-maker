@@ -75,10 +75,7 @@ def _source() -> dict:
                      "incoming_edge_count": 2, "source_type_edge_counts": {"0x2": 2}},
                     {"bundle": "mods/VEH_999999_HI.BNDL", "category": "mod",
                      "incoming_edge_count": 1, "source_type_edge_counts": {"0x2": 1}},
-                ] + [
-            {"base_game_reference_class": "gt_r_vehicle_sources_only"}
-            for _ in range(237)
-        ],
+                ],
             ),
             _target(
                 "0x0100000000000015", "0x15", edges=3, base_cross=2, own=1,
@@ -99,6 +96,9 @@ def _source() -> dict:
                 "0x0100000000000003", "0x03", reference_class="gt_r_vehicle_sources_only",
                 edges=1,
             ),
+        ] + [
+            {"base_game_reference_class": "gt_r_vehicle_sources_only"}
+            for _ in range(237)
         ],
     }
 
