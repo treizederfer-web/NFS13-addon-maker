@@ -166,6 +166,11 @@ def audit_unresolved_target_provenance(
                 raise ValueError(f"archive contains duplicate key {key!r}")
             if key != "edges":
                 header[key] = reader.read_value()
+                separator = reader.peek()
+                if separator == ",":
+                    reader.expect(",")
+                elif separator != "}":
+                    raise ValueError("malformed top-level archive object")
                 continue
 
             saw_edges = True
