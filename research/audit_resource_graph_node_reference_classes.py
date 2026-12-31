@@ -121,7 +121,7 @@ def compact(target: dict[str, Any]) -> dict[str, Any]:
 
     all_class, base_class = target.get("incoming_reference_class"), target.get("base_game_reference_class")
     allowed = {"cross_vehicle_reference", "gt_r_vehicle_sources_only",
-               "no_incoming_reference_in_filtered_catalogue", "non_vehicle_bundle_reference"}
+               "no_incoming_reference_in_filtered_catalogue", "no_base_incoming_reference_in_filtered_catalogue", "non_vehicle_bundle_reference"}
     if all_class not in allowed or base_class not in allowed:
         raise ValueError(f"{rid} has unknown source classes {all_class!r}/{base_class!r}")
     edges = nonnegative(target.get("incoming_edge_count"), f"{rid}.incoming_edge_count")

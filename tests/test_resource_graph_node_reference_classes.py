@@ -47,7 +47,7 @@ def source():
                  [{"variant":"HI","stream":3,"resource_type_id":"0x015","schema":"Genesys.Gen.NitrousParameters","depth_from_root":2},
                   {"variant":"LO","stream":2,"resource_type_id":"0x015","schema":"Genesys.Gen.NitrousParameters","depth_from_root":2}]),
             node("0x0100000000000000",None,"no_incoming_reference_in_filtered_catalogue",
-                 "no_incoming_reference_in_filtered_catalogue",0,0,0,0,{},[],[]),
+                 "no_base_incoming_reference_in_filtered_catalogue",0,0,0,0,{},[],[]),
         ],
     }
 
