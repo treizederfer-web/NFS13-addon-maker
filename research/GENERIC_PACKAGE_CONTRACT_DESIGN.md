@@ -536,3 +536,20 @@ The exact ResourceGraph unresolved-import scan now emits a direct `resource_grap
 This matters for ownership decisions: a resource can be present in a global BNDL ResourceTable even when no other resource in the scanned root imports it. `target_matches_in_scanned_bundles` on an edge is not a complete existence index. The classifier now derives `game_shared_candidate`, `package_owned_candidate`, mod-only or missing status from the direct ResourceTable match list and reports reverse importers separately. A test covers a globally present resource with zero reverse import edges.
 
 The CI test workflow passed on `main` commit `6e2c6f7b10d2a640784bb3aebb2da8fa0d23c7e7` (132 tests). The full installed-game root scan has still not run in this analysis environment because the local PC BNDL directory is not available. Manifest v2 shared/owned routing remains gated on that real report.
+
+
+## 24. GT-R external dependency provenance: all 94 pair-unresolved targets (2026-12-31)
+
+The follow-up incoming-provenance audit in `GTR_435169_PAIR_UNRESOLVED_INCOMING_PROVENANCE_2026-12-31.md` now aggregates the 47,890 archive edges that target the 94 ResourceIDs absent from the source GT-R HI/LO ResourceTables.
+
+- All 94 targets have at least one incoming edge from a different non-mod vehicle in the installed-root catalogue; the source paths identify 103 distinct foreign base-game vehicle IDs.
+- The 94 targets also have at least one non-mod ResourceTable copy each (239 direct match rows in total). None is present only under mods, and none has only mod-origin cross-vehicle references.
+- The audit covers 4,271 distinct source ResourceIDs across 386 BNDL paths. Mod-origin edges account for 4,365 of the 47,890 edges and identify 14 foreign mod vehicle IDs.
+- This strengthens the GT-R-specific `game_shared_candidate` evidence. It does not prove that the matching contexts are mounted in every mode or which duplicate wins.
+- Keep the 94 external full ResourceIDs unchanged as explicit shared-dependency candidates; do not allocate package-private replacements solely because the IDs are unresolved within this vehicle pair. Preserve every archive variant until runtime precedence is known.
+
+The 94-target payload audit still reports 26 divergent ResourceIDs among 70 duplicated targets, including 13 Shader IDs with three distinct `SHADERS*.BNDL` variants. This is why a ResourceTable presence hit or an incoming reference must not be used as a canonical-payload decision.
+
+The next ownership task is the separate set of 241 ResourceIDs inside the GT-R HI/LO ResourceGraph: further classify the 55 base cross-vehicle graph nodes (including the five high-degree SamplerState candidates) against schemas, payload identity and runtime context evidence, then identify the package-owned geometry/graphics/physics/collision graph. Do not generalize this GT-R result to another vehicle or to FROM SCRATCH construction.
+
+Tooling evidence: Addon Maker `main` commit `2477ed26fd1ebbcc4d6a919701fa2213bc7c4059`, script blob `4e8460e3e72e8556fd911364f06b5afde8f8f1fc`, regression test blob `72817dfff06d06db843f9aac2de2a9d6bf0a51d3`, Python CI run `52918612008` succeeded (164 tests). The full archive workflow run `52918661671` succeeded and published output blob `4feaf92b8447afb17da0bf3de499d1d585667935` (SHA-256 `1438c19732aa49004d427327715171e707b31fca09b1234077f8c48ec5993b7d`).
