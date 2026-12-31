@@ -226,7 +226,7 @@ def inspect_sampler_state_payload_copies(
             families[relative] = "Skyline archived pair"
         else:
             raise ValueError(f"unrecognized explicit bundle family: {relative}")
-        if not re.search(r"_(HI|LO)\\.BNDL$", relative, re.IGNORECASE):
+        if not re.search(r"_(HI|LO)\.BNDL$", relative, re.IGNORECASE):
             raise ValueError(f"bundle path must identify HI or LO variant: {relative}")
 
     with source_audit_path.open("r", encoding="utf-8") as handle:
@@ -264,7 +264,7 @@ def inspect_sampler_state_payload_copies(
             imports = _read_imports(path, endian, compressed, resource)
             payload_signature = _payload_signature(chunk_summaries)
             import_signature = _import_signature(imports)
-            variant_match = re.search(r"_(HI|LO)\\.BNDL$", relative, re.IGNORECASE)
+            variant_match = re.search(r"_(HI|LO)\.BNDL$", relative, re.IGNORECASE)
             copy = {
                 "bundle": relative,
                 "bundle_family": families[relative],
