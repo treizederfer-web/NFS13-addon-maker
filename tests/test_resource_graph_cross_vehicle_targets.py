@@ -111,6 +111,7 @@ class CrossVehicleGraphAuditTests(unittest.TestCase):
             source.write_text(json.dumps(_source()), encoding="utf-8")
             result = audit_cross_vehicle_graph_nodes(source, output)
             report = json.loads(output.read_text(encoding="utf-8"))
+            output_size = output.stat().st_size
 
         summary = report["summary"]
         self.assertEqual(summary["base_cross_vehicle_targets_audited"], 3)
@@ -133,7 +134,7 @@ class CrossVehicleGraphAuditTests(unittest.TestCase):
         self.assertEqual(sampler["target_resource_table_copy_count"], 2)
         self.assertEqual(sampler["target_non_mod_resource_table_copy_count"], 1)
         self.assertEqual(sampler["target_mod_resource_table_copy_count"], 1)
-        self.assertEqual(result["bytes"], output.stat().st_size)
+        self.assertEqual(result["bytes"], output_size)
 
     def test_rejects_non_reconciling_source_categories(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
