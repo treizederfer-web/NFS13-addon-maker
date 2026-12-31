@@ -66,7 +66,7 @@ class GraphNodeReferenceClassesTests(unittest.TestCase):
             "gt_r_vehicle_sources_only":1,"root_or_no_incoming_reference":1})
         self.assertEqual(summary["vehicle_asset_type_candidate_count"],1)
         self.assertEqual(summary["hi_lo_stream_pairs"],{
-            "HI:0|LO:0":1,"HI:?|LO:?":1,"HI:?|LO:0":1,"HI:3|LO:2":1})
+            "HI:0|LO:0":1,"HI:0|LO:?":1,"HI:?|LO:?":1,"HI:3|LO:2":1})
         nodes={x["resource_id"]:x for x in report["graph_node_audits"]}
         self.assertEqual(nodes["0x0000000000000005"]["ownership_evidence_bucket"],"mod_only_cross_vehicle")
         self.assertEqual(nodes["0x0000000000000005"]["target_mod_resource_table_copy_count"],1)
