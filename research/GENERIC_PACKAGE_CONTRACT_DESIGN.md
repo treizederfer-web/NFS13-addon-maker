@@ -553,3 +553,25 @@ The 94-target payload audit still reports 26 divergent ResourceIDs among 70 dupl
 The next ownership task is the separate set of 241 ResourceIDs inside the GT-R HI/LO ResourceGraph: further classify the 55 base cross-vehicle graph nodes (including the five high-degree SamplerState candidates) against schemas, payload identity and runtime context evidence, then identify the package-owned geometry/graphics/physics/collision graph. Do not generalize this GT-R result to another vehicle or to FROM SCRATCH construction.
 
 Tooling evidence: Addon Maker `main` commit `2477ed26fd1ebbcc4d6a919701fa2213bc7c4059`, script blob `4e8460e3e72e8556fd911364f06b5afde8f8f1fc`, regression test blob `72817dfff06d06db843f9aac2de2a9d6bf0a51d3`, Python CI run `52918612008` succeeded (164 tests). The full archive workflow run `52918661671` succeeded and published output blob `4feaf92b8447afb17da0bf3de499d1d585667935` (SHA-256 `1438c19732aa49004d427327715171e707b31fca09b1234077f8c48ec5993b7d`).
+
+## 25. GT-R 435169: base-game cross-vehicle nodes inside the 241-node HI/LO graph (2026-12-31)
+
+The follow-up classification is documented in GTR_435169_BASE_CROSS_VEHICLE_GRAPH_NODES_2026-12-31.md. It isolates the 55 of 241 ResourceGraph targets with at least one incoming edge from a different non-mod vehicle bundle.
+
+- The 241-node source projection divides into 55 base-game cross-vehicle targets, 86 additional targets with mod-only cross-vehicle provenance, 96 targets referenced only by GT-R vehicle bundles, and four targets with no incoming edge in the filtered catalogue.
+- The 55-target subset contains 5 SamplerState (0x07), 44 GenesysObject (0x15), 4 Material (0x02) and 2 Texture (0x01) resources.
+- These 55 targets account for 119,407 incoming edges and 9,536 ResourceTable match rows (8,689 non-mod, 847 under mods). The edges include 26,477 foreign base-game vehicle references, 319 GT-R own-vehicle references and 3,121 foreign mod-vehicle references.
+- 88,853 incoming edges are attributed to Hawaii/track-unit paths (74.4% of the subset). The five SamplerState IDs contribute 108,531 edges (90.9%), including 88,817 Hawaii/track-unit edges and 17,104 vehicle-identified path edges. This must not be represented as 108,531 car-only references.
+- The 44 GenesysObject graph nodes have 15 distinct ResourceGraph schema labels, ranging from Genesys.Gen.Corona and Genesys.Gen.NitrousParameters to paint, sound, lighting, wheel-damage and other vehicle systems. The Material, Texture and SamplerState nodes have no schema label in the current graph-node-use projection; their schema remains opaque.
+- The five SamplerState IDs each have 100–103 foreign base-game vehicle identities. The two highest-degree IDs together account for 107,532 edges; most of that volume is track/environment material use. Numeric source type IDs 0x216, 0x50 and 0x51 remain unnamed in this analysis.
+
+The 55 are base-game cross-vehicle usage candidates, not proven runtime-global dependencies. ResourceTable locations and incoming serialized imports do not prove that the correct context is mounted in Solo, that duplicate payloads are equivalent, or which ResourceManager context wins. Do not renumber or clone these IDs merely because they occur in the GT-R graph, but do not omit them as unconditional global dependencies yet. Preserve full 64-bit ResourceIDs and all located variants.
+
+The 86 mod-only nodes must not be upgraded to base-game shared status. The remaining 96 GT-R-only nodes and four nodes without incoming edges also need payload/root-use analysis before assigning package ownership. The next work is payload-hash comparison for the 55 candidate targets (especially the five SamplerState IDs), then isolate the package-owned HI/LO Model/Renderable/VehicleGraphicsSpec/physics/collision graph and establish native archive/context attachment order and duplicate ResourceID precedence.
+
+Reproduction:
+- Input dumps-and-other-files/gtr-435169-incoming-edge-ownership-audit-v1.json, blob 5d0d3fe584467177d0fe681991c762119129650f, SHA-256 ebdd633ab9ee4666a1c74117576609fe08a7d9dac0dc49f32283708ff2685e92.
+- Output dumps-and-other-files/gtr-435169-cross-vehicle-graph-node-audit-v1.json, blob 97e3eecbbf2b6d01c9e24aeb9d045e89db2184f2, workflow run 52921426468, result commit fd035f17eddfec5bdb6913858b39b265faef53f2.
+- Audit script blob 32bbbd8f6841f75424d7bf3f5d184f7172eff846; tests blob 364f727e54e2b9d57cdd6fc368fbbb536a76a223; Addon Maker CI 52921314385 passed (167 tests).
+
+No ResourceID rewrite, bundle mutation, runtime change or in-game validation is included.
