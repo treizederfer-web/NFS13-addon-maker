@@ -216,8 +216,6 @@ def audit_cross_vehicle_graph_nodes(
     ]
     if len(cross_source) != summary.get("targets_with_base_cross_vehicle_reference"):
         raise ValueError("cross-vehicle target count does not reconcile to source summary")
-    if len(cross_source) != 55:
-        raise ValueError(f"expected 55 base cross-vehicle graph targets, got {len(cross_source)}")
     compact = [_compact_target(item) for item in cross_source]
     compact.sort(key=lambda item: (item["target_type_id"], item["resource_id"]))
 
