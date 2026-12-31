@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from research.inspect_archived_graph_asset_payload_copies import (
+    _cross_family_status,
     _pair_status,
     _payload_signature,
     _signature_status,
@@ -36,6 +37,29 @@ class ArchivedAssetPayloadComparisonTests(unittest.TestCase):
         self.assertEqual(_pair_status(copies, "Skyline archived pair"), "single_copy")
         copies[-1]["payload_signature"] = [[0, "sha-b", 128]]
         self.assertEqual(_pair_status(copies, "Skyline archived pair"), "single_copy")
+    def test_cross_family_comparison_works_for_single_copies_and_variants(self):
+        copies = [
+            {"bundle_family": "GT-R source pair", "bundle_variant": "HI",
+             "payload_signature": [[0, "sha-a", 128]]},
+            {"bundle_family": "Skyline archived pair", "bundle_variant": "HI",
+             "payload_signature": [[0, "sha-b", 128]]},
+            {"bundle_family": "Skyline archived pair", "bundle_variant": "LO",
+             "payload_signature": [[0, "sha-b", 128]]},
+        ]
+        self.assertEqual(_cross_family_status(copies, "payload_signature"), "divergent")
+        self.assertEqual(
+            _cross_family_status(copies, "payload_signature", variant="HI"),
+            "divergent",
+        )
+        self.assertEqual(
+            _cross_family_status(copies, "payload_signature", variant="LO"),
+            "not_comparable",
+        )
+        self.assertEqual(
+            _cross_family_status(copies[:1], "payload_signature"),
+            "not_comparable",
+        )
+
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import re
 import sys
 import tempfile
 import zlib
@@ -102,13 +103,41 @@ def _signature_status(signatures: list[tuple[Any, ...]]) -> str:
     return "identical" if len(set(signatures)) == 1 else "divergent"
 
 
-def _pair_status(copies: list[dict[str, Any]], prefix: str) -> str:
+def _copy_signature(copy: dict[str, Any], field: str) -> tuple[tuple[Any, ...], ...]:
+    value = copy.get(field)
+    if not isinstance(value, list):
+        raise ValueError(f"copy lacks list signature field {field!r}")
+    return tuple(tuple(item) for item in value)
+
+
+def _pair_status(copies: list[dict[str, Any]], prefix: str, field: str = "payload_signature") -> str:
     signatures = [
-        tuple(tuple(chunk) for chunk in copy["payload_signature"])
+        _copy_signature(copy, field)
         for copy in copies
         if copy["bundle_family"] == prefix
     ]
     return _signature_status(signatures)
+
+
+def _cross_family_status(
+    copies: list[dict[str, Any]],
+    field: str,
+    *,
+    variant: str | None = None,
+) -> str:
+    source_signatures = []
+    skyline_signatures = []
+    for copy in copies:
+        if variant is not None and copy.get("bundle_variant") != variant:
+            continue
+        signature = _copy_signature(copy, field)
+        if copy["bundle_family"] == "GT-R source pair":
+            source_signatures.append(signature)
+        elif copy["bundle_family"] == "Skyline archived pair":
+            skyline_signatures.append(signature)
+    if not source_signatures or not skyline_signatures:
+        return "not_comparable"
+    return "identical" if len(set(source_signatures + skyline_signatures)) == 1 else "divergent"
 
 
 def inspect_asset_payload_copies(
@@ -171,6 +200,7 @@ def inspect_asset_payload_copies(
             copy = {
                 "bundle": relative,
                 "bundle_family": families[relative],
+                "bundle_variant": (re.search(r"_(HI|LO)\.BNDL$", relative, re.IGNORECASE) or [None, None])[1].upper(),
                 "resource_table_index": index,
                 "resource_id": f"0x{rid:016X}",
                 "resource_type_id": type_hex,
@@ -222,6 +252,10 @@ def inspect_asset_payload_copies(
         "targets_with_divergent_payloads_across_observed_copies": 0,
         "targets_with_identical_import_tables_across_observed_copies": 0,
         "targets_with_divergent_import_tables_across_observed_copies": 0,
+        "targets_with_identical_payloads_between_source_and_skyline_pairs": 0,
+        "targets_with_divergent_payloads_between_source_and_skyline_pairs": 0,
+        "targets_with_identical_import_tables_between_source_and_skyline_pairs": 0,
+        "targets_with_divergent_import_tables_between_source_and_skyline_pairs": 0,
     }
     for rid, target in sorted(targets.items()):
         copies = copies_by_id[rid]
@@ -231,12 +265,26 @@ def inspect_asset_payload_copies(
         import_status = _signature_status(import_signatures)
         source_status = _pair_status(copies, "GT-R source pair")
         skyline_status = _pair_status(copies, "Skyline archived pair")
+        cross_payload_status = _cross_family_status(copies, "payload_signature")
+        cross_import_status = _cross_family_status(copies, "outgoing_import_signature")
+        payload_by_variant = {
+            variant: _cross_family_status(copies, "payload_signature", variant=variant)
+            for variant in ("HI", "LO")
+        }
+        imports_by_variant = {
+            variant: _cross_family_status(copies, "outgoing_import_signature", variant=variant)
+            for variant in ("HI", "LO")
+        }
         source_present = source_status != "absent"
         skyline_present = skyline_status != "absent"
         summary["targets_found_in_gtr_source_pair"] += int(source_present)
         summary["targets_found_in_skyline_pair"] += int(skyline_present)
         summary["targets_found_in_both_pairs"] += int(source_present and skyline_present)
         summary["targets_found_in_neither_pair"] += int(not source_present and not skyline_present)
+        summary["targets_with_identical_payloads_between_source_and_skyline_pairs"] += int(cross_payload_status == "identical")
+        summary["targets_with_divergent_payloads_between_source_and_skyline_pairs"] += int(cross_payload_status == "divergent")
+        summary["targets_with_identical_import_tables_between_source_and_skyline_pairs"] += int(cross_import_status == "identical")
+        summary["targets_with_divergent_import_tables_between_source_and_skyline_pairs"] += int(cross_import_status == "divergent")
         if len(copies) > 1:
             summary["targets_with_multiple_observed_copies"] += 1
         if payload_status == "identical":
@@ -254,9 +302,13 @@ def inspect_asset_payload_copies(
             "outgoing_import_table_status_across_observed_copies": import_status,
             "gt_r_source_pair_payload_status": source_status,
             "skyline_archived_pair_payload_status": skyline_status,
+            "cross_family_payload_status": cross_payload_status,
+            "cross_family_import_table_status": cross_import_status,
+            "cross_family_payload_status_by_variant": payload_by_variant,
+            "cross_family_import_table_status_by_variant": imports_by_variant,
             "payload_same_between_pairs": (
-                source_status == "identical" and skyline_status == "identical"
-                if source_present and skyline_present else None
+                cross_payload_status == "identical"
+                if cross_payload_status in {"identical", "divergent"} else None
             ),
             "observed_copies": copies,
         })
@@ -274,6 +326,7 @@ def inspect_asset_payload_copies(
             "scope": "The 71 ResourceGraph nodes whose target BNDL types are Renderable, Model, ConvexHull, Skeleton, AnimationList or PolygonSoupList.",
             "bundles": "Only the four exact archived paths supplied to this tool are inspected; this is not the full installed-root ResourceTable catalogue.",
             "payload_identity": "Chunk payload equality compares SHA-256 of uncompressed chunk bytes and uncompressed sizes. Empty chunks are represented explicitly by the hash helper.",
+            "cross_family_identity": "The GT-R source pair and Skyline archived pair are compared directly whenever both have a copy; HI and LO comparisons are reported separately.",
             "import_identity": "Outgoing import tables are compared by exact target ResourceID, raw/decoded offset, high-bit flag and padding.",
             "limitations": [
                 "Archived bundle copies do not establish which copies are mounted or selected by the installed game's ResourceManager.",
