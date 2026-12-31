@@ -126,7 +126,7 @@ class CrossVehicleGraphAuditTests(unittest.TestCase):
             "0x02": 8, "0x05": 2, "0x15": 3
         })
         self.assertEqual(
-            report["genesys_source_schema_summaries"]["Genesys.Gen.NitrousParameters"]["target_count"],
+            report["genesys_resource_graph_schema_summaries"]["Genesys.Gen.NitrousParameters"]["target_count"],
             1,
         )
         sampler = report["cross_vehicle_target_audits"][1]

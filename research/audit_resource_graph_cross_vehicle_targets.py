@@ -79,7 +79,7 @@ def _compact_target(target: dict[str, Any]) -> dict[str, Any]:
     schemas = sorted({str(row["schema"]) for row in schema_rows
                       if isinstance(row, dict) and row.get("schema")})
     if len(schemas) > 1:
-        raise ValueError(f"{rid} has conflicting graph source schema labels: {schemas}")
+        raise ValueError(f"{rid} has conflicting ResourceGraph node schema labels: {schemas}")
     variants = []
     for row in schema_rows:
         if not isinstance(row, dict):
@@ -137,7 +137,7 @@ def _compact_target(target: dict[str, Any]) -> dict[str, Any]:
     return {
         "resource_id": rid,
         "target_type_id": target_types[0],
-        "source_schemas": schemas,
+        "resource_graph_schemas": schemas,
         "graph_node_uses_by_variant": variants,
         "incoming_edge_count": target["incoming_edge_count"],
         "base_cross_vehicle_incoming_edge_count": target["base_foreign_vehicle_incoming_edge_count"],
@@ -223,12 +223,12 @@ def audit_cross_vehicle_graph_nodes(
     by_schema: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in compact:
         by_type[item["target_type_id"]].append(item)
-        if item["source_schemas"]:
+        if item["resource_graph_schemas"]:
             if item["target_type_id"] != "0x15":
                 raise ValueError(
                     f"schema label unexpectedly attached to non-Genesys target {item['resource_id']}"
                 )
-            by_schema[item["source_schemas"][0]].append(item)
+            by_schema[item["resource_graph_schemas"][0]].append(item)
 
     type_summaries = {
         type_id: _aggregate(items, type_id=type_id)
@@ -268,7 +268,7 @@ def audit_cross_vehicle_graph_nodes(
         "methodology": {
             "selection": "The 55 of 241 ResourceGraph nodes whose source audit base_game_reference_class is cross_vehicle_reference.",
             "type_identity": "BNDL type_id is taken from direct ResourceTable match rows for the exact full ResourceID. Multiple distinct type IDs for one target are rejected.",
-            "schema_identity": "Source schema labels are copied only from graph_node_uses in the source ResourceGraph report. Missing schemas remain null/unknown; no semantics are inferred from a type ID alone.",
+            "schema_identity": "ResourceGraph node schema labels are copied only from graph_node_uses in the source ResourceGraph report. Missing schemas remain null/unknown; no semantics are inferred from a type ID alone.",
             "edge_counts": "Incoming edge counts and source-bundle categories are copied from the full incoming-edge ownership audit. They count serialized import edges, not unique runtime use sites.",
             "copy_counts": "ResourceTable match rows prove a location in the scanned installed catalogue, not that the BNDL is mounted, the payloads are identical, or a duplicate context wins at runtime.",
             "limitations": [
@@ -301,7 +301,7 @@ def audit_cross_vehicle_graph_nodes(
             "sampler_state_vehicle_bundle_incoming_edges": sampler_vehicle,
         },
         "type_summaries": type_summaries,
-        "genesys_source_schema_summaries": schema_summaries,
+        "genesys_resource_graph_schema_summaries": schema_summaries,
         "sampler_state_source_type_edges_by_resource_id": source_type_by_sampler,
         "cross_vehicle_target_audits": compact,
     }
